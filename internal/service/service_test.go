@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1266,8 +1267,11 @@ func TestManagerLocksAndUnlocksTheScreen(t *testing.T) {
 	fake := newFakeClient()
 	codes := make(chan string, 2)
 	commands := make(chan system.SystemCommand, 1)
+	// Every error the statuses reported: the command worker and the
+	// connection's loop report theirs from two goroutines, so the last
+	// status may be either's.
 	var mu sync.Mutex
-	var lastError string
+	var reported []string
 	m := New(Options{
 		Config:   testConfig(),
 		Version:  "0.1.0",
@@ -1278,7 +1282,7 @@ func TestManagerLocksAndUnlocksTheScreen(t *testing.T) {
 		OnStatus: func(s Status) {
 			mu.Lock()
 			defer mu.Unlock()
-			lastError = s.LastError
+			reported = append(reported, s.LastError)
 		},
 		SystemCommand: func(_ context.Context, c system.SystemCommand) error { commands <- c; return nil },
 		UnlockScreen: func(_ context.Context, code string) error {
@@ -1314,11 +1318,13 @@ func TestManagerLocksAndUnlocksTheScreen(t *testing.T) {
 	waitFor(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return strings.Contains(lastError, "OPEN")
+		return slices.ContainsFunc(reported, func(e string) bool { return strings.Contains(e, "OPEN") })
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	if strings.Contains(lastError, "9753") {
-		t.Errorf("the error shows the PIN: %q", lastError)
+	for _, e := range reported {
+		if strings.Contains(e, "9753") {
+			t.Errorf("an error shows the PIN: %q", e)
+		}
 	}
 }
