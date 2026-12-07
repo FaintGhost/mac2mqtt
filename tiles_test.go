@@ -14,7 +14,7 @@ import (
 func TestTilesShareColumns(t *testing.T) {
 	for _, width := range []int{720, 820, 1100} {
 		a := connectedTestApp()
-		tt := ui.NewTester(a.view, width, 900)
+		tt := ui.NewTester(a.view, float32(width), 900)
 		tt.Frame()
 		img := tt.Image()
 		var ends []int

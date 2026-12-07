@@ -5,15 +5,18 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"mac2mqtt/internal/config"
 	"mac2mqtt/internal/service"
 	"mac2mqtt/locales"
 )
 
 func TestOpenTrayMenuFollowsConnectionAndReportingChanges(t *testing.T) {
 	a := testApp()
-	a.cfg.Broker.Host = "broker.example"
-	a.cfg.Reporting.Enabled = true
-	a.mqttStatus.Phase = service.PhaseOnline
+	a.editConfig(func(c *config.Config) {
+		c.Broker.Host = "broker.example"
+		c.Reporting.Enabled = true
+	})
+	a.mqttStatus.Set(service.Status{Phase: service.PhaseOnline})
 	// Only the live items are needed here. Building the full tray menu also
 	// asks the updater for its locale, which requires a running app loop.
 	a.openTrayMenu = mygo.NewMenu([]*mygo.MenuItem{
@@ -33,7 +36,7 @@ func TestOpenTrayMenuFollowsConnectionAndReportingChanges(t *testing.T) {
 
 	// Keep the same native items while a pause overrides a still-online
 	// service snapshot. The worker reports its idle state asynchronously.
-	a.cfg.Reporting.Enabled = false
+	a.editConfig(func(c *config.Config) { c.Reporting.Enabled = false })
 	a.updateTray()
 	if a.openTrayMenu != menu || menu.ItemByID("status") != status {
 		t.Fatal("updating the open menu replaced its items")
@@ -42,24 +45,24 @@ func TestOpenTrayMenuFollowsConnectionAndReportingChanges(t *testing.T) {
 		t.Fatal("paused menu retained connected actions")
 	}
 
-	a.cfg.Reporting.Enabled = true
-	a.mqttStatus.Phase = service.PhaseConnecting
-	a.openAtLogin = true
+	a.editConfig(func(c *config.Config) { c.Reporting.Enabled = true })
+	a.mqttStatus.Set(service.Status{Phase: service.PhaseConnecting})
+	a.openAtLogin.Set(true)
 	a.updateTray()
 	if status.Label != locales.StatusConnecting() || !publish.Disabled || reconnect.Disabled || reporting.Label != locales.MenuPauseReporting() || !login.Checked {
 		t.Fatal("reconnecting menu did not refresh its controls")
 	}
 
-	a.mqttStatus.Phase = service.PhaseOnline
+	a.mqttStatus.Set(service.Status{Phase: service.PhaseOnline})
 	a.updateTray()
 	onlineIcon := status.Icon
-	a.mqttStatus.LastError = "publish failed"
+	a.mqttStatus.Set(service.Status{Phase: service.PhaseOnline, LastError: "publish failed"})
 	a.updateTray()
 	if status.Icon == onlineIcon || status.Label != locales.StatusConnected() {
 		t.Fatal("a publish failure did not change the connected dot's color")
 	}
 
-	a.cfg.Broker.Host = ""
+	a.editConfig(func(c *config.Config) { c.Broker.Host = "" })
 	a.updateTray()
 	if status.Label != locales.StatusNotConfigured() || status.Subtitle != "" || !publish.Disabled || !reconnect.Disabled || !reporting.Disabled {
 		t.Fatal("unconfigured menu retained broker actions")

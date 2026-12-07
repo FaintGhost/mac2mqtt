@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/plugins/updater"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mac2mqtt/internal/config"
@@ -18,184 +19,228 @@ import (
 
 const fieldWidth = 240
 
-func (a *app) settingsPage(c *ui.Context, t *ui.Theme, p palette) {
-	a.editing = false
-	a.page(c, t, p, locales.PageSettingsTitle(), 0, nil, func() {
-		section(c, t, p, locales.GeneralTitle(), a.loginError, func() {
-			row(c, t, locales.LanguageLabel(), "", func() { a.languageSelect(c, t, p) })
-			row(c, t, locales.OpenAtLoginLabel(), locales.OpenAtLoginHelp(), func() {
-				if ui.Switch(c, &a.openAtLogin).Label(locales.OpenAtLoginLabel()).Changed() {
-					a.setOpenAtLogin(a.openAtLogin)
-				}
-			})
-			if a.loginNeedsApproval {
-				c.Key("login-approval")
-				ui.Column(c).FillWidth().Transition(rowCollapse).Children(func() {
-					row(c, t, locales.LoginItemsApproval(), "", func() {
-						ui.Button(c, locales.OpenLoginItems()).OnClick(openLoginItems)
-					})
-				})
-			}
-		})
-		a.updatesSection(c, t, p)
-		section(c, t, p, locales.MqttConnectionTitle(), locales.MqttConnectionDescription(), func() {
-			row(c, t, locales.ReportingLabel(), locales.ReportingHelp(), func() {
-				ui.Switch(c, &a.draft.Reporting.Enabled).Label(locales.ReportingLabel())
-			})
-			row(c, t, locales.HostLabel(), "", func() {
-				a.field(ui.TextInput(c, &a.draft.Broker.Host).Placeholder("homeassistant.local").Width(fieldWidth))
-			})
-			row(c, t, locales.PortLabel(), "", func() {
-				a.field(ui.NumberInput(c, &a.editPort, 1, 65535, 1).Width(fieldWidth))
-			})
-			row(c, t, locales.TlsLabel(), locales.TlsHelp(), func() {
-				if ui.Switch(c, &a.draft.Broker.TLS).Label(locales.TlsLabel()).Changed() {
-					if a.draft.Broker.TLS && a.editPort == 1883 {
-						a.editPort = 8883
-					} else if !a.draft.Broker.TLS && a.editPort == 8883 {
-						a.editPort = 1883
-					}
-				}
-			})
-			row(c, t, locales.UsernameLabel(), "", func() {
-				a.field(ui.TextInput(c, &a.draft.Broker.Username).Placeholder(locales.OptionalPlaceholder()).Width(fieldWidth))
-			})
-			row(c, t, locales.PasswordLabel(), "", func() {
-				a.field(ui.TextInput(c, &a.draft.Broker.Password).Password().Placeholder(locales.OptionalPlaceholder()).Width(fieldWidth))
-			})
-			a.testRow(c, t)
-		})
-		section(c, t, p, locales.HomeAssistantSettingsTitle(), locales.HomeAssistantSettingsDescription(), func() {
-			row(c, t, locales.DiscoveryLabel(), "", func() {
-				a.field(ui.TextInput(c, &a.draft.HomeAssistant.DiscoveryPrefix).Placeholder("homeassistant").Width(fieldWidth))
-			})
-			row(c, t, locales.BaseTopicLabel(), "", func() {
-				a.field(ui.TextInput(c, &a.draft.HomeAssistant.BaseTopic).Placeholder("mac2mqtt/my-mac").Width(fieldWidth))
-			})
-			row(c, t, locales.DeviceLabel(), "", func() {
-				a.field(ui.TextInput(c, &a.draft.HomeAssistant.DeviceName).Width(fieldWidth))
-			})
-			row(c, t, locales.IntervalLabel(), locales.IntervalHelp(), func() {
-				a.field(ui.NumberInput(c, &a.editInterval, 5, 3600, 5).Width(fieldWidth))
-			})
-		})
-		a.unlockSection(c, t, p)
-		section(c, t, p, locales.Advanced(), locales.IdentityRetentionDescription(), func() {
-			row(c, t, locales.ClientIDLabel(), locales.ClientIDHelp(), func() {
-				a.field(ui.TextInput(c, &a.draft.Broker.ClientID).Width(fieldWidth))
-			})
-			row(c, t, locales.RetainStateLabel(), locales.RetainStateHelp(), func() {
-				ui.Switch(c, &a.draft.Reporting.Retain).Label(locales.RetainStateLabel())
-			})
-			if a.draft.Broker.TLS {
-				c.Key("skip-verify")
-				ui.Column(c).FillWidth().Transition(rowCollapse).Children(func() {
-					row(c, t, locales.SkipVerifyLabel(), locales.SkipVerifyHelp(), func() {
-						ui.Switch(c, &a.draft.Broker.InsecureSkipVerify).Label(locales.SkipVerifyLabel())
-					})
-				})
-			}
-			ui.Row(c).FillWidth().Padding(10, 14).Gap(8).Children(func() {
-				ui.Button(c, locales.UseHostnameDefaults()).OnClick(func() {
-					name := config.Default().HomeAssistant.DeviceName
-					a.draft.HomeAssistant.DeviceName = name
-					a.draft.Broker.ClientID = "mac2mqtt-" + config.SanitizeID(name)
-					a.draft.HomeAssistant.BaseTopic = "mac2mqtt/" + config.SanitizeID(name)
-				})
-				ui.Spacer(c)
-				ui.Button(c, locales.OpenConfigFolder()).OnClick(func() { mygo.Shell.ShowItemInFolder(a.cfgPath) })
-			})
-		})
-		// What saving says: why it could not, or that it needs no button.
-		note, color := locales.AutosaveNote(), t.TextMuted
-		if a.settingsError != "" {
-			note, color = a.settingsError, t.Danger
-		}
-		ui.Text(c, note).FontSize(11).TextColor(color).Wrap().Padding(0, 12).ContentTransition(crossfade)
-	})
-	a.autosave()
+var (
+	fieldStyle = s.Width(fieldWidth)
+	danger     = s.TextColor(s.Palette.Danger)
+)
+
+// pendingSave is what autosaving follows: the settings as edited, and
+// whether a field is being edited.
+type pendingSave struct {
+	draft   config.Config
+	editing bool
 }
 
-// field notes whether a field of Settings is being edited: its changes save
-// when it loses the focus, not at each key.
-func (a *app) field(e ui.Element) {
-	if e.Focused() || e.FocusWithin() {
-		a.editing = true
+func samePendingSave(x, y pendingSave) bool {
+	return x.editing == y.editing && reflect.DeepEqual(x.draft, y.draft)
+}
+
+func (a *app) settingsPage() {
+	d := a.draft
+	// The text fields, whose changes save once they lose the focus, not at
+	// each key.
+	var fields []ui.Element
+	field := func(e ui.Element) {
+		fields = append(fields, e)
 	}
+	section(locales.GeneralTitle(), a.loginError, func() {
+		row(locales.LanguageLabel(), "", a.languageSelect)
+		row(locales.OpenAtLoginLabel(), locales.OpenAtLoginHelp(), func() {
+			ui.Switch(a.openAtLogin, "").Label(locales.OpenAtLoginLabel()).OnChange(func() {
+				a.setOpenAtLogin(a.openAtLogin.Peek())
+			})
+		})
+		ui.Show(a.loginNeedsApproval, func() {
+			ui.Column().Key("login-approval").Style(fillWidth, rowCollapse).Children(func() {
+				row(locales.LoginItemsApproval(), "", func() {
+					ui.Button(locales.OpenLoginItems()).OnClick(openLoginItems)
+				})
+			})
+		})
+	})
+	a.updatesSection()
+	section(locales.MqttConnectionTitle(), locales.MqttConnectionDescription(), func() {
+		row(locales.ReportingLabel(), locales.ReportingHelp(), func() {
+			ui.Switch(d.reporting, "").Label(locales.ReportingLabel())
+		})
+		row(locales.HostLabel(), "", func() {
+			field(ui.TextInput(d.host).Placeholder("homeassistant.local").Style(fieldStyle))
+		})
+		row(locales.PortLabel(), "", func() {
+			field(ui.NumberInput(d.port, 1, 65535, 1).Style(fieldStyle))
+		})
+		row(locales.TlsLabel(), locales.TlsHelp(), func() {
+			ui.Switch(d.tls, "").Label(locales.TlsLabel()).OnChange(func() {
+				// The port follows TLS while it is MQTT's own.
+				switch port := d.port.Peek(); {
+				case d.tls.Peek() && port == 1883:
+					d.port.Set(8883)
+				case !d.tls.Peek() && port == 8883:
+					d.port.Set(1883)
+				}
+			})
+		})
+		row(locales.UsernameLabel(), "", func() {
+			field(ui.TextInput(d.username).Placeholder(locales.OptionalPlaceholder()).Style(fieldStyle))
+		})
+		row(locales.PasswordLabel(), "", func() {
+			field(ui.TextInput(d.password).Password(true).Placeholder(locales.OptionalPlaceholder()).Style(fieldStyle))
+		})
+		a.testRow()
+	})
+	section(locales.HomeAssistantSettingsTitle(), locales.HomeAssistantSettingsDescription(), func() {
+		row(locales.DiscoveryLabel(), "", func() {
+			field(ui.TextInput(d.discovery).Placeholder("homeassistant").Style(fieldStyle))
+		})
+		row(locales.BaseTopicLabel(), "", func() {
+			field(ui.TextInput(d.baseTopic).Placeholder("mac2mqtt/my-mac").Style(fieldStyle))
+		})
+		row(locales.DeviceLabel(), "", func() {
+			field(ui.TextInput(d.deviceName).Style(fieldStyle))
+		})
+		row(locales.IntervalLabel(), locales.IntervalHelp(), func() {
+			field(ui.NumberInput(d.interval, 5, 3600, 5).Style(fieldStyle))
+		})
+	})
+	a.unlockSection()
+	section(locales.Advanced(), locales.IdentityRetentionDescription(), func() {
+		row(locales.ClientIDLabel(), locales.ClientIDHelp(), func() {
+			field(ui.TextInput(d.clientID).Style(fieldStyle))
+		})
+		row(locales.RetainStateLabel(), locales.RetainStateHelp(), func() {
+			ui.Switch(d.retain, "").Label(locales.RetainStateLabel())
+		})
+		ui.Show(d.tls, func() {
+			ui.Column().Key("skip-verify").Style(fillWidth, rowCollapse).Children(func() {
+				row(locales.SkipVerifyLabel(), locales.SkipVerifyHelp(), func() {
+					ui.Switch(d.skipVerify, "").Label(locales.SkipVerifyLabel())
+				})
+			})
+		})
+		ui.Row().Style(fillWidth, s.Padding(10, 14), s.Gap(8)).Children(func() {
+			ui.Button(locales.UseHostnameDefaults()).OnClick(func() {
+				name := config.Default().HomeAssistant.DeviceName
+				d.deviceName.Set(name)
+				d.clientID.Set("mac2mqtt-" + config.SanitizeID(name))
+				d.baseTopic.Set("mac2mqtt/" + config.SanitizeID(name))
+			})
+			ui.Spacer()
+			ui.Button(locales.OpenConfigFolder()).OnClick(func() { mygo.Shell.ShowItemInFolder(a.cfgPath) })
+		})
+	})
+	// What saving says: why it could not, or that it needs no button.
+	failed := func() bool { return a.settingsError.Get() != "" }
+	ui.Text(func() string {
+		if failed() {
+			return a.settingsError.Get()
+		}
+		return locales.AutosaveNote()
+	}).Style(caption, s.Padding(0, 12), s.When(failed, danger)).ContentTransition(crossfade)
+
+	// Whether a field is being edited, which holds autosaving back; none
+	// is once the page goes.
+	ui.Watch(func() bool {
+		for _, f := range fields {
+			if f.Focused() || f.FocusWithin() {
+				return true
+			}
+		}
+		return false
+	}, func(on, _ bool) { a.editing.Set(on) })
+	ui.OnCleanup(func() { a.editing.Set(false) })
+}
+
+// autosaving saves the settings as they change, once no field of Settings
+// is being edited: as a field loses the focus, at once for a switch, or as
+// the page goes. It is made with the window, not the page.
+func (a *app) autosaving() {
+	ui.WatchFunc(func() pendingSave {
+		return pendingSave{a.pendingDraft(), a.editing.Get()}
+	}, func(_, _ pendingSave) { a.autosave() }, samePendingSave)
 }
 
 // updatesSection shows the updater's preferences, and checks on demand.
-func (a *app) updatesSection(c *ui.Context, t *ui.Theme, p palette) {
+func (a *app) updatesSection() {
 	footer := ""
 	if !mygo.Updater.Enabled() {
 		footer = locales.UpdatesUnavailable()
 	}
-	section(c, t, p, locales.UpdatesTitle(), footer, func() {
-		row(c, t, locales.AutomaticChecksLabel(), locales.AutomaticChecksHelp(), func() {
-			if ui.Switch(c, &a.autoUpdateChecks).Label(locales.AutomaticChecksLabel()).Changed() {
-				updater.SetAutomaticChecks(a.autoUpdateChecks)
-			}
+	section(locales.UpdatesTitle(), footer, func() {
+		row(locales.AutomaticChecksLabel(), locales.AutomaticChecksHelp(), func() {
+			ui.Switch(a.autoUpdateChecks, "").Label(locales.AutomaticChecksLabel()).OnChange(func() {
+				updater.SetAutomaticChecks(a.autoUpdateChecks.Peek())
+			})
 		})
-		row(c, t, locales.AutomaticDownloadsLabel(), locales.AutomaticDownloadsHelp(), func() {
-			if ui.Switch(c, &a.autoUpdateDownloads).Label(locales.AutomaticDownloadsLabel()).Changed() {
-				updater.SetAutomaticDownloads(a.autoUpdateDownloads)
-			}
+		row(locales.AutomaticDownloadsLabel(), locales.AutomaticDownloadsHelp(), func() {
+			ui.Switch(a.autoUpdateDownloads, "").Label(locales.AutomaticDownloadsLabel()).OnChange(func() {
+				updater.SetAutomaticDownloads(a.autoUpdateDownloads.Peek())
+			})
 		})
-		last := locales.NeverChecked()
-		if !a.lastUpdateCheck.IsZero() {
-			last = locales.LastChecked(sinceText(a.lastUpdateCheck, time.Now()))
-		}
-		check := locales.CheckForUpdates()
-		if a.availableUpdate != "" {
-			last = locales.UpdateAvailable(a.availableUpdate)
-			check = locales.MenuUpdateTo(a.availableUpdate)
-		}
-		row(c, t, locales.VersionLabel(a.version), last, func() {
-			if a.availableUpdate != "" {
-				ui.PrimaryButton(c, check).OnClick(updater.CheckForUpdates)
-			} else {
-				ui.Button(c, check).OnClick(updater.CheckForUpdates)
+		now := ticking(30 * time.Second)
+		last := func() string {
+			if v := a.availableUpdate.Get(); v != "" {
+				return locales.UpdateAvailable(v)
 			}
+			if at := a.lastUpdateCheck.Get(); !at.IsZero() {
+				return locales.LastChecked(sinceText(at, now.Get()))
+			}
+			return locales.NeverChecked()
+		}
+		row(locales.VersionLabel(a.version), last, func() {
+			ui.DynamicOn(a.availableUpdate.Get, func(v string) {
+				if v != "" {
+					ui.PrimaryButton(locales.MenuUpdateTo(v)).OnClick(updater.CheckForUpdates)
+				} else {
+					ui.Button(locales.CheckForUpdates()).OnClick(updater.CheckForUpdates)
+				}
+			})
 		})
 	})
 }
 
 // settingsDirty reports whether the settings differ from what is saved.
 func (a *app) settingsDirty() bool {
-	return !reflect.DeepEqual(a.pendingDraft(), a.cfg)
+	return !reflect.DeepEqual(a.pendingDraft(), a.cfg.Get())
 }
 
-// pendingDraft is the settings as edited, with the numbers' fields.
+// pendingDraft is the settings as edited. Read in a binding, it follows
+// them.
 func (a *app) pendingDraft() config.Config {
-	d := a.draft
-	d.Broker.Port = int(a.editPort)
-	d.Reporting.IntervalSeconds = int(a.editInterval)
-	return d
+	return a.draft.over(a.cfg.Get())
 }
 
-func (a *app) languageSelect(c *ui.Context, t *ui.Theme, p palette) {
-	selected := &a.draft.UI.Language
-	sel := ui.SelectBase[string](c, selected)
-	sel.Trigger.Width(fieldWidth).Padding(5, 10).Radius(7).Background(p.fill).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.languageDisplay(*selected)).FontSize(13).Grow(1)
-		ui.Icon(c, iconChevron).FontSize(12).TextColor(t.TextMuted)
+var (
+	selectTrigger = s.Of(s.Width(fieldWidth), s.Padding(5, 10), s.Radius(7), s.Background(fillColor), s.Gap(6), s.Align(s.Center))
+	selectPanel   = s.Of(s.Padding(4), s.Radius(10), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.16)}))
+	selectOption = s.Of(s.Padding(6, 10), s.Radius(6),
+		s.Focused(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+)
+
+func (a *app) languageSelect() {
+	selected := a.draft.language
+	sel := ui.SelectBase(selected)
+	sel.Trigger.Label(locales.LanguageLabel()).Style(selectTrigger).Children(func() {
+		ui.Text(func() string { return languageDisplay(selected.Get()) }).Style(s.FontSize(13), s.Grow(1))
+		ui.Icon(iconChevron).Style(s.FontSize(12), muted)
 	})
 	sel.Popup(func(panel ui.Element) {
-		panel.Padding(4).Radius(10).Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.16))
+		panel.Style(selectPanel)
 		for _, tag := range []string{"", "en", "zh-Hans", "zh-Hant"} {
-			item := sel.Item(tag).Padding(6, 10).Radius(6)
-			if item.Highlighted() {
-				item.Background(t.Accent).TextColor(t.AccentText)
-			}
-			item.Children(func() { ui.Text(c, a.languageDisplay(tag)) })
+			sel.Item(tag).Label(languageDisplay(tag)).Style(selectOption).Children(func() {
+				ui.Text(languageDisplay(tag))
+			})
 		}
 	})
-	if sel.Trigger.Changed() {
-		a.changeLanguage(*selected)
-	}
+	// A language chosen applies at once, and saves.
+	ui.Watch(selected.Get, func(tag, _ string) {
+		if tag != a.cfg.Peek().UI.Language {
+			a.changeLanguage(tag)
+		}
+	})
 }
 
-func (a *app) languageDisplay(tag string) string {
+func languageDisplay(tag string) string {
 	switch tag {
 	case "en":
 		return locales.LanguageEnglish()
@@ -208,15 +253,40 @@ func (a *app) languageDisplay(tag string) string {
 	}
 }
 
+// setLocale is the app's language's setter, which tests watch.
+var setLocale = mygo.App.SetLocale
+
 func (a *app) changeLanguage(tag string) {
-	a.cfg.UI.Language = tag
-	a.draft.UI.Language = tag
+	a.editConfig(func(c *config.Config) { c.UI.Language = tag })
+	a.draft.language.Set(tag)
 	a.saveConfig()
-	mygo.App.SetLocale(tag)
+	setLocale(tag)
 }
 
 func openLoginItems() {
 	mygo.Shell.OpenExternal("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+}
+
+// ticking returns the time, as a signal set again every so often while the
+// component lives: what reads it, as how long ago something was, follows.
+func ticking(every time.Duration) *ui.Signal[time.Time] {
+	now := ui.NewSignal(ui.Current().Now())
+	keepTime(now, every)
+	return now
+}
+
+// keepTime sets now to the time every so often, until what runs it goes
+// (a component, or the run of a Watch's apply).
+func keepTime(now *ui.Signal[time.Time], every time.Duration) {
+	c := ui.Current()
+	var cancel func()
+	var tick func()
+	tick = func() {
+		now.Set(c.Now())
+		cancel = c.After(every, tick)
+	}
+	cancel = c.After(every, tick)
+	ui.OnCleanup(func() { cancel() })
 }
 
 // sinceText writes how long ago then was, in the app's language: "now",
@@ -237,107 +307,130 @@ func sinceText(then, now time.Time) string {
 
 // testRow tries the settings as edited, beside the reporting connection,
 // and says how it went.
-func (a *app) testRow(c *ui.Context, t *ui.Theme) {
-	ui.Row(c).FillWidth().MinHeight(44).Padding(8, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, locales.TestConnectionTitle()).FontSize(13)
-			note, color := locales.TestConnectionHelp(), t.TextMuted
-			if a.testResult != "" {
-				note = a.testResult
-				if a.testFailed {
-					color = t.Danger
+func (a *app) testRow() {
+	ui.Row().Style(rowStyle).Children(func() {
+		ui.Column().Style(rowTitles).Children(func() {
+			ui.Text(locales.TestConnectionTitle()).Style(s.FontSize(13))
+			ui.Text(func() string {
+				if r := a.testResult.Get(); r != "" {
+					return r
 				}
-			}
-			ui.Text(c, note).FontSize(11).TextColor(color).Wrap().ContentTransition(crossfade)
+				return locales.TestConnectionHelp()
+			}).Style(caption, s.When(func() bool { return a.testResult.Get() != "" && a.testFailed.Get() }, danger)).ContentTransition(crossfade)
 		})
-		label := locales.TestConnection()
-		if a.testing {
-			label = locales.Testing()
-		}
-		ui.Button(c, label).Disabled(a.testing || strings.TrimSpace(a.draft.Broker.Host) == "").OnClick(a.testConnection)
+		ui.Button(func() string {
+			if a.testing.Get() {
+				return locales.Testing()
+			}
+			return locales.TestConnection()
+		}).Disabled(func() bool {
+			return a.testing.Get() || strings.TrimSpace(a.draft.host.Get()) == ""
+		}).OnClick(a.testConnection)
 	})
 }
 
 // unlockSection sets up remote unlocking: the switch, the permission to
 // type, and the login password and the PIN, which go to the Keychain.
-func (a *app) unlockSection(c *ui.Context, t *ui.Theme, p palette) {
-	section(c, t, p, locales.UnlockTitle(), locales.UnlockDescription(), func() {
-		help := locales.UnlockHelp()
-		if a.draft.HomeAssistant.RemoteUnlock && !a.unlockReady() {
-			help = locales.UnlockNotReady()
-			if a.draft.HomeAssistant.UnlockWithoutPIN {
-				help = locales.UnlockNotReadyWithoutPIN()
+func (a *app) unlockSection() {
+	d := a.draft
+	help := func() string {
+		if d.remoteUnlock.Get() && !a.unlockReady() {
+			if !d.requirePIN.Get() {
+				return locales.UnlockNotReadyWithoutPIN()
 			}
+			return locales.UnlockNotReady()
 		}
-		row(c, t, locales.UnlockLabel(), help, func() {
-			ui.Switch(c, &a.draft.HomeAssistant.RemoteUnlock).Label(locales.UnlockLabel())
+		return locales.UnlockHelp()
+	}
+	// macOS asks the user to let the app type in System Settings: what it
+	// says is read again as the window comes back to the front.
+	active := ui.Current().WindowActive()
+	keyAccess := func() bool {
+		active.Get()
+		return system.KeyAccess()
+	}
+	placeholder := func(stored *ui.Signal[bool]) func() string {
+		return func() string {
+			if stored.Get() {
+				return locales.UnlockStored()
+			}
+			return locales.UnlockRequired()
+		}
+	}
+	section(locales.UnlockTitle(), locales.UnlockDescription(), func() {
+		row(locales.UnlockLabel(), help, func() {
+			ui.Switch(d.remoteUnlock, "").Label(locales.UnlockLabel())
 		})
-		if !a.draft.HomeAssistant.RemoteUnlock {
-			return
-		}
-		c.Key("unlock-setup")
-		ui.Column(c).FillWidth().Gap(1).Dividers(1, p.separator).Transition(rowCollapse).Children(func() {
-			if system.KeyAccess() {
-				row(c, t, locales.KeyAccessLabel(), locales.KeyAccessGranted(), nil)
-			} else {
-				row(c, t, locales.KeyAccessLabel(), locales.KeyAccessMissing(), func() {
-					ui.Button(c, locales.AllowKeyAccess()).OnClick(requestKeyAccess)
-				})
-			}
-			placeholder := func(stored bool) string {
-				if stored {
-					return locales.UnlockStored()
-				}
-				return locales.UnlockRequired()
-			}
-			row(c, t, locales.LoginPasswordLabel(), locales.LoginPasswordHelp(), func() {
-				ui.TextInput(c, &a.unlockPassword).Password().Placeholder(placeholder(a.unlockHasPassword)).Width(fieldWidth)
-			})
-			pinHelp := locales.RequirePINHelp()
-			if !a.requirePIN {
-				pinHelp = locales.RequirePINOffHelp()
-			}
-			row(c, t, locales.RequirePINLabel(), pinHelp, func() {
-				if ui.Switch(c, &a.requirePIN).Label(locales.RequirePINLabel()).Changed() {
-					// Home Assistant shows the lock with a keypad, or without.
-					a.draft.HomeAssistant.UnlockWithoutPIN = !a.requirePIN
-				}
-			})
-			if a.requirePIN {
-				c.Key("unlock-pin")
-				ui.Column(c).FillWidth().Transition(rowCollapse).Children(func() {
-					row(c, t, locales.UnlockPINLabel(), locales.UnlockPINHelp(), func() {
-						ui.TextInput(c, &a.unlockPIN).Password().Placeholder(placeholder(a.unlockHasPIN)).Width(fieldWidth)
+		ui.Show(d.remoteUnlock, func() {
+			ui.Column().Key("unlock-setup").Style(fillWidth, s.Gap(1), rowCollapse).Dividers(s.Rule{Width: 1, Color: separator}).Children(func() {
+				ui.DynamicOn(keyAccess, func(granted bool) {
+					if granted {
+						row(locales.KeyAccessLabel(), locales.KeyAccessGranted(), nil)
+						return
+					}
+					row(locales.KeyAccessLabel(), locales.KeyAccessMissing(), func() {
+						ui.Button(locales.AllowKeyAccess()).OnClick(requestKeyAccess)
 					})
 				})
-			}
-			ui.Row(c).FillWidth().MinHeight(44).Padding(8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-				color := t.TextMuted
-				if a.unlockFailed {
-					color = t.Danger
-				}
-				note := a.unlockNote
-				if note == "" && !a.unlockLastAt.IsZero() {
-					note = locales.UnlockLastAttempt(sinceText(a.unlockLastAt, time.Now()), a.unlockLastResult)
-					if a.unlockLastFailed {
-						color = t.Danger
+				row(locales.LoginPasswordLabel(), locales.LoginPasswordHelp(), func() {
+					ui.TextInput(a.unlockPassword).Password(true).Placeholder(placeholder(a.unlockHasPassword)).Style(fieldStyle)
+				})
+				row(locales.RequirePINLabel(), func() string {
+					if !d.requirePIN.Get() {
+						return locales.RequirePINOffHelp()
 					}
-				}
-				ui.Text(c, note).FontSize(11).TextColor(color).Wrap().Grow(1).Shrink(1).MinWidth(0).ContentTransition(crossfade)
-				if a.unlockHasPassword || a.unlockHasPIN {
-					ui.Button(c, locales.ForgetUnlock()).Disabled(a.unlockSaving).OnClick(a.forgetUnlock)
-				}
-				// What is missing must be typed; what is stored may change alone.
-				pin := a.unlockPIN
-				if !a.requirePIN {
-					pin = ""
-				}
-				needPassword := !a.unlockHasPassword
-				needPIN := a.requirePIN && !a.unlockHasPIN
-				typed := (a.unlockPassword != "" || pin != "") &&
-					(!needPassword || a.unlockPassword != "") && (!needPIN || pin != "")
-				ui.PrimaryButton(c, locales.SaveUnlock()).Disabled(a.unlockSaving || !typed).OnClick(a.saveUnlock)
+					return locales.RequirePINHelp()
+				}, func() {
+					// Home Assistant shows the lock with a keypad, or without.
+					ui.Switch(d.requirePIN, "").Label(locales.RequirePINLabel())
+				})
+				ui.Show(d.requirePIN, func() {
+					ui.Column().Key("unlock-pin").Style(fillWidth, rowCollapse).Children(func() {
+						row(locales.UnlockPINLabel(), locales.UnlockPINHelp(), func() {
+							ui.TextInput(a.unlockPIN).Password(true).Placeholder(placeholder(a.unlockHasPIN)).Style(fieldStyle)
+						})
+					})
+				})
+				a.unlockActions()
 			})
 		})
+	})
+}
+
+// unlockActions says how unlocking went, and saves or forgets what it
+// needs.
+func (a *app) unlockActions() {
+	last := a.unlockLast
+	now := ticking(30 * time.Second)
+	ui.Row().Style(rowStyle, s.Gap(8)).Children(func() {
+		ui.Text(func() string {
+			if note := a.unlockNote.Get(); note != "" {
+				return note
+			}
+			if l := last.Get(); !l.at.IsZero() {
+				return locales.UnlockLastAttempt(sinceText(l.at, now.Get()), l.result)
+			}
+			return ""
+		}).Style(caption, flexible, s.When(func() bool {
+			if a.unlockNote.Get() != "" {
+				return a.unlockFailed.Get()
+			}
+			return last.Get().failed
+		}, danger)).ContentTransition(crossfade)
+		ui.Show(func() bool { return a.unlockHasPassword.Get() || a.unlockHasPIN.Get() }, func() {
+			ui.Button(locales.ForgetUnlock()).Disabled(a.unlockSaving).OnClick(a.forgetUnlock)
+		})
+		// What is missing must be typed; what is stored may change alone.
+		typed := func() bool {
+			password, pin := a.unlockPassword.Get(), a.unlockPIN.Get()
+			requirePIN := a.draft.requirePIN.Get()
+			if !requirePIN {
+				pin = ""
+			}
+			needPassword := !a.unlockHasPassword.Get()
+			needPIN := requirePIN && !a.unlockHasPIN.Get()
+			return (password != "" || pin != "") && (!needPassword || password != "") && (!needPIN || pin != "")
+		}
+		ui.PrimaryButton(locales.SaveUnlock()).Disabled(func() bool { return a.unlockSaving.Get() || !typed() }).OnClick(a.saveUnlock)
 	})
 }

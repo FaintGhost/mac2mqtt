@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mac2mqtt/internal/service"
@@ -32,312 +33,340 @@ const (
 	sidebarPadding = 10
 	itemRadius     = 8
 	headerHeight   = 52
+	// Content scrolls below the header and fades out over fade at the
+	// scroll's top edge.
+	fade = 18
 )
 
-// palette holds the window's colors: a canvas, and grouped content on it,
+// The window's colors, each the pair of its light and dark looks, which
+// the theme resolves as it paints: a canvas, and grouped content on it,
 // as System Settings draws them.
-type palette struct {
-	canvas     ui.Color // the window
-	group      ui.Color // inset groups of rows, tiles and cards
-	separator  ui.Color // between the rows of a group
-	fill       ui.Color // tracks, hovered and selected rows
-	selection  ui.Color // the chosen page in the sidebar
-	wash       ui.Color // what the sidebar's glass shows: a cool tint, near the canvas
-	brand      ui.Color
-	ring       ui.Color // the edge of a group, a hairline
-	positive   ui.Color // text and dots saying all is well, as "Live"
-	positiveBg ui.Color
-}
-
-func paletteOf(t *ui.Theme) palette {
-	brand := ui.Hex("#0e7c7b")
-	if t.Dark {
-		return palette{
-			canvas:     ui.Hex("#1c1c1e"),
-			group:      ui.Hex("#2a2a2d"),
-			separator:  ui.RGBA(255, 255, 255, 0.07),
-			fill:       ui.RGBA(255, 255, 255, 0.09),
-			selection:  ui.RGBA(255, 255, 255, 0.12),
-			wash:       ui.Hex("#5b6b85").Alpha(0.20),
-			brand:      ui.Hex("#2dd4bf"),
-			ring:       ui.RGBA(255, 255, 255, 0.06),
-			positive:   ui.Hex("#89d298"),
-			positiveBg: ui.Hex("#1f3a25"),
-		}
-	}
-	return palette{
-		canvas:     ui.Hex("#f2f2f5"),
-		group:      ui.RGB(255, 255, 255),
-		separator:  ui.RGBA(0, 0, 0, 0.07),
-		fill:       ui.RGBA(0, 0, 0, 0.05),
-		selection:  ui.RGBA(0, 0, 0, 0.07),
-		wash:       ui.Hex("#8aa4c4").Alpha(0.18),
-		brand:      brand,
-		ring:       ui.RGBA(0, 0, 0, 0.05),
-		positive:   ui.Hex("#317a45"),
-		positiveBg: ui.Hex("#e3f6e6"),
-	}
-}
+var (
+	canvas     = s.LightDark(s.Hex("#f2f2f5"), s.Hex("#1c1c1e"))                         // the window
+	groupFace  = s.LightDark(s.RGB(255, 255, 255), s.Hex("#2a2a2d"))                     // inset groups of rows, tiles and cards
+	separator  = s.LightDark(s.RGBA(0, 0, 0, 0.07), s.RGBA(255, 255, 255, 0.07))         // between the rows of a group
+	fillColor  = s.LightDark(s.RGBA(0, 0, 0, 0.05), s.RGBA(255, 255, 255, 0.09))         // tracks, hovered and selected rows
+	selection  = s.LightDark(s.RGBA(0, 0, 0, 0.07), s.RGBA(255, 255, 255, 0.12))         // the chosen page in the sidebar
+	wash       = s.LightDark(s.Hex("#8aa4c4").Alpha(0.18), s.Hex("#5b6b85").Alpha(0.20)) // what the sidebar's glass shows: a cool tint, near the canvas
+	ring       = s.LightDark(s.RGBA(0, 0, 0, 0.05), s.RGBA(255, 255, 255, 0.06))         // the edge of a group, a hairline
+	positive   = s.LightDark(s.Hex("#317a45"), s.Hex("#89d298"))                         // text and dots saying all is well, as "Live"
+	positiveBg = s.LightDark(s.Hex("#e3f6e6"), s.Hex("#1f3a25"))
+	white      = s.RGB(255, 255, 255)
+)
 
 // The tints of badges, dots and states: macOS's system hues at one bright
 // lightness and one vividness (OKLCH 0.72, 0.15), so that none shouts over
 // the others.
 var (
-	colorGreen  = ui.Hex("#5fbc76")
-	colorOrange = ui.Hex("#e08f40")
-	colorRed    = ui.Hex("#f47c70")
-	colorGray   = ui.Hex("#a0a5ae")
-	colorBlue   = ui.Hex("#52a9fe")
-	colorPurple = ui.Hex("#bb8aef")
-	colorPink   = ui.Hex("#f07998")
-	colorTeal   = ui.Hex("#1db8ce")
-	colorIndigo = ui.Hex("#9499fd")
+	colorGreen  = s.Hex("#5fbc76")
+	colorOrange = s.Hex("#e08f40")
+	colorRed    = s.Hex("#f47c70")
+	colorGray   = s.Hex("#a0a5ae")
+	colorBlue   = s.Hex("#52a9fe")
+	colorPurple = s.Hex("#bb8aef")
+	colorPink   = s.Hex("#f07998")
+	colorTeal   = s.Hex("#1db8ce")
+	colorIndigo = s.Hex("#9499fd")
 )
 
+// Styles the views share, made once.
+var (
+	fill      = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	fillWidth = s.Width(s.Fill)
+	centered  = s.Of(s.Align(s.Center), s.Justify(s.Center))
+	// cover lies over the whole of its parent.
+	cover = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0))
+	// flexible takes what room is left in a row, and gives it up first.
+	flexible = s.Of(s.Grow(1), s.Shrink(1), s.MinWidth(0))
+	muted    = s.TextColor(s.Palette.TextMuted)
+	caption  = s.Of(s.FontSize(11), muted)
+	// cut keeps a text on one line, ending it with an ellipsis.
+	cut = s.Of(s.SingleLine(true), s.Ellipsis("…"))
+)
+
+// dot is a round mark size wide.
+func dot(size float32) s.Attr {
+	return s.Of(s.Width(size), s.Height(size), s.Radius(size/2))
+}
+
 // view draws the window: pages on a canvas, beside a sidebar of glass
-// floating over it, as macOS 26 draws a window's sidebar.
-func (a *app) view(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
-	c.Root().Background(p.canvas)
-	window := ui.Box(c).Fill()
-	// The window's size as the last frame laid it out, for the pages' edge
-	// to draw the backdrop again.
-	a.windowSize = window.Bounds()
-	window.Children(func() {
-		backdrop(c, t, p)
-		ui.Box(c).Absolute().Left(sidebarWidth + sidebarInset).Top(0).Right(0).Bottom(0).Children(func() {
-			switch a.tab {
-			case tabEntities:
-				a.entitiesPage(c, t, p)
-			case tabSettings:
-				a.settingsPage(c, t, p)
-			case tabAbout:
-				a.aboutPage(c, t, p)
-			default:
-				a.overviewPage(c, t, p)
-			}
-		})
-		a.sidebar(c, t, p)
+// floating over it, as macOS 26 draws a window's sidebar. It runs once,
+// as the window opens: what changes, the elements follow.
+func (a *app) view() {
+	ui.Current().Root().Style(s.Background(canvas))
+	a.autosaving()
+	ui.Box().Style(fill).Children(func() {
+		backdrop()
+		ui.Box().Style(cover, s.Left(sidebarWidth+sidebarInset)).Children(a.pages)
+		a.sidebar()
 	})
 }
 
-func (a *app) sidebar(c *ui.Context, t *ui.Theme, p palette) {
-	bar := c.TitleBar()
-	ui.Column(c).Absolute().Left(sidebarInset).Top(sidebarInset).Bottom(sidebarInset).Width(sidebarWidth-sidebarInset).
-		Radius(sidebarRadius).Material(glass.Glass{}).Padding(sidebarTop(c), sidebarPadding, sidebarPadding).Gap(2).Children(func() {
+func (a *app) sidebar() {
+	bar := ui.Current().TitleBar()
+	ui.Column().Style(s.Position(s.Absolute), s.Left(sidebarInset), s.Top(sidebarInset), s.Bottom(sidebarInset), s.Width(sidebarWidth-sidebarInset),
+		s.Radius(sidebarRadius), s.Gap(2), s.PaddingX(sidebarPadding), s.PaddingBottom(sidebarPadding),
+		s.PaddingTop(func() float32 { return sidebarTop(bar.Get()) })).Material(glass.Glass{}).Children(func() {
 		// Under the traffic lights the sidebar drags the window.
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(max(bar.Height, 20)).DragWindow()
-		ui.Row(c).Padding(0, 8, 14).Gap(9).AlignItems(ui.Center).Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0),
+			s.Height(func() float32 { return max(bar.Get().Height, 20) })).DragWindow()
+		ui.Row().Style(s.Padding(0, 8, 14), s.Gap(9), s.Align(s.Center)).Children(func() {
 			if appIcon != nil {
-				ui.Image(c, appIcon).Size(30, 30)
+				ui.Image(appIcon).Style(s.Width(30), s.Height(30))
 			}
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, locales.AppName()).FontSize(13).FontWeight(650)
-				ui.Text(c, locales.AppTagline()).FontSize(11).TextColor(t.TextMuted)
+			ui.Column().Style(s.Gap(1)).Children(func() {
+				ui.Text(locales.AppName()).Style(s.FontSize(13), s.FontWeight(650))
+				ui.Text(locales.AppTagline()).Style(s.FontSize(11), muted)
 			})
 		})
-		a.navItem(c, t, p, iconOverview, locales.NavOverview(), tabOverview)
-		a.navItem(c, t, p, iconEntities, locales.NavEntities(), tabEntities)
-		a.navItem(c, t, p, iconSettings, locales.NavSettings(), tabSettings)
-		a.navItem(c, t, p, iconAbout, locales.NavAbout(), tabAbout)
-		ui.Spacer(c)
-		a.sidebarStatus(c, t, p)
+		a.navItem(iconOverview, locales.NavOverview(), tabOverview)
+		a.navItem(iconEntities, locales.NavEntities(), tabEntities)
+		a.navItem(iconSettings, locales.NavSettings(), tabSettings)
+		a.navItem(iconAbout, locales.NavAbout(), tabAbout)
+		ui.Spacer()
+		a.sidebarStatus()
 	})
 }
 
-func (a *app) navItem(c *ui.Context, t *ui.Theme, p palette, glyph *ui.SVG, label string, tab int) {
-	selected := a.tab == tab
-	c.Key(tab)
-	item := ui.ButtonBase(c).FillWidth().Padding(6, 8).Radius(itemRadius).Gap(9).AlignItems(ui.Center).Justify(ui.Start).
-		Label(label).TextColor(t.Text)
-	if !selected && item.Hovered() {
-		item.Background(p.fill)
-	}
-	item.Transition(colorChange).Children(func() {
-		if selected {
-			// One selection, which slides from the item chosen before.
-			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(itemRadius).
-				Background(p.selection).PassThrough().Transition(navSelection)
-		}
-		mark := ui.Icon(c, glyph).FontSize(15).ContentTransition(crossfade)
-		if selected {
-			mark.TextColor(t.Accent)
-		} else {
-			mark.TextColor(t.TextMuted)
-		}
-		text := ui.Text(c, label).FontSize(13)
-		if selected {
-			text.FontWeight(600)
-		}
-	})
-	if item.Clicked() {
-		a.tab = tab
-	}
+var (
+	navItemStyle = s.Of(fillWidth, s.Padding(6, 8), s.Radius(itemRadius), s.Gap(9), s.Align(s.Center), s.Justify(s.Start),
+		s.TextColor(s.Palette.Text), colorChange)
+	navItemIdle = s.Hover(s.Background(fillColor))
+	navMark     = s.Of(s.FontSize(15), muted)
+	navMarkOn   = s.TextColor(s.Palette.Accent)
+)
+
+func (a *app) navItem(glyph *ui.SVG, label string, tab int) {
+	selected := func() bool { return a.tab.Get() == tab }
+	ui.ButtonBase().Key(tab).Label(label).Style(navItemStyle, s.When(func() bool { return !selected() }, navItemIdle)).Children(func() {
+		// One selection, which slides from the item chosen before.
+		ui.Show(selected, func() {
+			ui.Box().Style(cover, s.Radius(itemRadius), s.Background(selection), navSelection).PassThrough(true)
+		})
+		ui.Icon(glyph).Style(navMark, s.When(selected, navMarkOn)).ContentTransition(crossfade)
+		ui.Text(label).Style(s.FontSize(13), s.When(selected, s.FontWeight(600)))
+	}).OnClick(func() { a.tab.Set(tab) })
 }
 
-func (a *app) sidebarStatus(c *ui.Context, t *ui.Theme, p palette) {
-	st := a.status()
+func (a *app) sidebarStatus() {
+	st := a.statusMemo()
 	// Text on the glass, under a hairline, not a card: a card in the
 	// sidebar's bottom corners would need their radius less the padding.
-	ui.Row(c).FillWidth().Padding(0, 8, 8).Children(func() {
-		ui.Box(c).Grow(1).Height(1).Background(p.separator)
+	ui.Row().Style(fillWidth, s.Padding(0, 8, 8)).Children(func() {
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(separator))
 	})
-	ui.Column(c).FillWidth().Padding(2, 8, 4).Gap(3).Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(8, 8).Radius(4).Background(st.color)
-			ui.Text(c, st.label).FontSize(12).FontWeight(600)
+	ui.Column().Style(fillWidth, s.Padding(2, 8, 4), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(dot(8), s.Background(func() s.Color { return st.Get().color }), colorChange)
+			ui.Text(func() string { return st.Get().label }).Style(s.FontSize(12), s.FontWeight(600))
 		})
-		detail := locales.NoBrokerConfigured()
-		if strings.TrimSpace(a.cfg.Broker.Host) != "" {
-			detail = a.cfg.BrokerAddress()
-		}
-		ui.Text(c, detail).FontSize(11).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+		ui.Text(func() string {
+			cfg := a.cfg.Get()
+			if strings.TrimSpace(cfg.Broker.Host) == "" {
+				return locales.NoBrokerConfigured()
+			}
+			return cfg.BrokerAddress()
+		}).Style(caption, cut)
 	})
 }
 
 // sidebarTop is where the sidebar's content starts, just under the
-// traffic lights, so that the app's name sits close to them; brandCenter is the middle of the app's icon there, which the
-// pages' titles line up with.
-func sidebarTop(c *ui.Context) float32 { return max(c.TitleBar().Height, 20) - 6 }
+// traffic lights, so that the app's name sits close to them; brandCenter
+// is the middle of the app's icon there, which the pages' titles line up
+// with.
+func sidebarTop(bar ui.TitleBar) float32 { return max(bar.Height, 20) - 6 }
 
-func brandCenter(c *ui.Context) float32 { return sidebarInset + sidebarTop(c) + 15 }
+func brandCenter(bar ui.TitleBar) float32 { return sidebarInset + sidebarTop(bar) + 15 }
 
-// page lays out a page: content scrolling under a header that floats over
-// it, with the page's title and actions on glass.
-func (a *app) page(c *ui.Context, t *ui.Theme, p palette, title string, bottomRoom float32, actions func(), content func()) {
-	// The header sits level with the sidebar's name, its title centered on
-	// the app's icon there, not up among the traffic lights.
-	headerTop := brandCenter(c) - headerHeight/2
-	// Content scrolls below the header, not under it, and fades out at the
-	// scroll's top edge, where content at rest does not reach: nothing
-	// covers the canvas's light behind the header, so it shows it as the
-	// rest of the window does.
-	const fade = 18
-	scrollTop := headerTop + headerHeight - fade + 6
-	// A scroll of each page's own: one page's place is not another's.
-	c.Key(a.tab)
-	scroll := ui.Scroll(c).Absolute().Top(scrollTop).Left(0).Right(0).Bottom(0).
-		Padding(fade, 24, 24+bottomRoom, 16).Gap(20).ScrollbarInsets(fade, 2, bottomRoom, 0).
-		Transition(pageEnter).Children(content)
-	if h := a.windowSize.H - scrollTop; h > fade {
-		black := ui.RGB(0, 0, 0)
-		scroll.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: ui.Transparent, At: 0}, {Color: black, At: fade / h},
-		}})
+// headerTop is where the pages' header starts: level with the sidebar's
+// name, its title centered on the app's icon there, not up among the
+// traffic lights.
+func headerTop(bar ui.TitleBar) float32 { return brandCenter(bar) - headerHeight/2 }
+
+// pageTitle names a page in its header.
+func pageTitle(tab int) string {
+	switch tab {
+	case tabEntities:
+		return locales.PageEntitiesTitle()
+	case tabSettings:
+		return locales.PageSettingsTitle()
+	case tabAbout:
+		return locales.PageAboutTitle()
 	}
-	// Above the header, the window drags as the title bar does.
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(headerTop).DragWindow()
-	ui.Row(c).Absolute().Top(headerTop).Left(0).Right(0).Height(headerHeight).Padding(0, 20, 0, 16).Gap(8).AlignItems(ui.Center).
-		DragWindow().Children(func() {
-		ui.Text(c, title).FontSize(20).FontWeight(700).Grow(1).SingleLine().ContentTransition(crossfade)
-		if actions != nil {
-			ui.Row(c).Key("actions").Gap(8).AlignItems(ui.Center).Transition(appear).Children(actions)
-		}
+	return locales.PageOverviewTitle()
+}
+
+// pages lays out the pages: the chosen one's content scrolling under a
+// header that floats over it, with the page's title and actions on glass.
+// The header stays as pages change, its title crossfading; the content is
+// each page's own, made as its tab is chosen.
+func (a *app) pages() {
+	bar := ui.Current().TitleBar()
+	top := func() float32 { return headerTop(bar.Get()) }
+	ui.DynamicOn(a.tab.Get, func(tab int) {
+		// Content scrolls below the header, not under it, and fades out at
+		// the scroll's top edge, where content at rest does not reach:
+		// nothing covers the canvas's light behind the header, so it shows
+		// it as the rest of the window does.
+		scroll := ui.ScrollView().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
+			s.Top(func() float32 { return top() + headerHeight - fade + 6 }),
+			s.Padding(fade, 24, 24, 16), s.Gap(20), pageEnter).ScrollbarInsets(s.Edges{Top: fade, Right: 2})
+		scroll.Children(func() {
+			switch tab {
+			case tabEntities:
+				a.entitiesPage()
+			case tabSettings:
+				a.settingsPage()
+			case tabAbout:
+				a.aboutPage()
+			default:
+				a.overviewPage()
+			}
+		})
+		// The fade is as long at any height: its end, a fraction of the
+		// scroll's height, follows the window as it resizes.
+		size := scroll.Size()
+		ui.Effect(func() {
+			if h := size.Get().Height; h > fade {
+				scroll.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+					{Color: s.Transparent, At: 0}, {Color: s.RGB(0, 0, 0), At: fade / h},
+				}}})
+			}
+		})
 	})
+	// Above the header, the window drags as the title bar does.
+	ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top)).DragWindow()
+	ui.Row().Style(s.Position(s.Absolute), s.Top(top), s.Left(0), s.Right(0), s.Height(headerHeight),
+		s.Padding(0, 20, 0, 16), s.Gap(8), s.Align(s.Center)).DragWindow().Children(func() {
+		ui.Text(func() string { return pageTitle(a.tab.Get()) }).
+			Style(s.FontSize(20), s.FontWeight(700), s.Grow(1), s.SingleLine(true)).ContentTransition(crossfade)
+		// Overview's actions, once there is a broker to act on.
+		ui.Show(func() bool { return a.tab.Get() == tabOverview && a.configured() }, func() {
+			ui.Row().Key("actions").Style(s.Gap(8), s.Align(s.Center), appear).Children(a.overviewActions)
+		})
+	})
+}
+
+// configured reports whether a broker is set. Read in a binding, it
+// follows the configuration.
+func (a *app) configured() bool {
+	return strings.TrimSpace(a.cfg.Get().Broker.Host) != ""
 }
 
 // glassButton is a capsule of glass holding an icon and a label, the
 // buttons of a macOS 26 toolbar; prominent tints it with the accent.
-func glassButton(c *ui.Context, glyph *ui.SVG, label string, prominent bool) ui.Element {
-	t := c.Theme()
+func glassButton(glyph *ui.SVG, label string, prominent bool) ui.Element {
 	g := glass.Glass{Interactive: true}
-	text := t.Text
+	text := s.Palette.Text
 	if prominent {
-		g.Tint = t.Accent
-		text = t.AccentText
+		g.Tint = s.Palette.Accent
+		text = s.Palette.AccentText
 	}
-	c.Key(label)
-	b := ui.ButtonBase(c).Padding(6, 12).Radius(16).Gap(6).AlignItems(ui.Center).Label(label).
-		Material(g).TextColor(text)
-	b.Children(func() {
+	return ui.ButtonBase().Key(label).Label(label).Style(s.Padding(6, 12), s.Radius(16), s.Gap(6), s.Align(s.Center), s.TextColor(text)).
+		Material(g).Children(func() {
 		if glyph != nil {
-			ui.Icon(c, glyph).FontSize(13)
+			ui.Icon(glyph).Style(s.FontSize(13))
 		}
-		ui.Text(c, label).FontSize(12).FontWeight(600).SingleLine()
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(600), s.SingleLine(true))
 	})
-	return b
 }
 
 // sectionTitle names a section over its group, perhaps after a small
 // icon in the section's tint.
-func sectionTitle(c *ui.Context, t *ui.Theme, glyph *ui.SVG, tint ui.Color, title string) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 12).Children(func() {
+func sectionTitle(glyph *ui.SVG, tint s.Color, title string) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
 		if glyph != nil {
-			ui.Icon(c, glyph).FontSize(13).TextColor(tint)
+			ui.Icon(glyph).Style(s.FontSize(13), s.TextColor(tint))
 		}
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
+		ui.Text(title).Style(s.FontSize(12), s.FontWeight(600), muted)
 	})
 }
 
 // backdrop draws what is behind everything, filling its parent as large as
 // the window: the canvas, the tint the sidebar's glass shows, and the light
 // the pages' glass bends.
-func backdrop(c *ui.Context, t *ui.Theme, p palette) {
-	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().Background(p.canvas)
-	ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(sidebarWidth + 24).PassThrough().
-		LinearGradient(ui.LinearGradient{From: p.wash, To: p.wash.Alpha(0), Angle: 90, Start: 0.5, End: 1})
-	ambient(c, t)
+func backdrop() {
+	ui.Box().Style(cover, s.Background(canvas)).PassThrough(true)
+	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(sidebarWidth+24),
+		ui.GradientFill(ui.LinearGradient{From: wash, To: wash.Alpha(0), Angle: 90, Start: 0.5, End: 1})).PassThrough(true)
+	ambient()
 }
 
 // ambient lays soft blue light on the canvas behind the pages, for their
 // glass to bend: without color under it, glass on a flat canvas shows
-// nothing of itself.
-func ambient(c *ui.Context, t *ui.Theme) {
-	strength := float32(0.20)
-	if t.Dark {
-		strength = 0.26
-	}
-	glow := func(color ui.Color, x, y float32, radius float32) {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().RadialGradient(ui.RadialGradient{
-			Stops:  []ui.GradientStop{{Color: color.Alpha(strength), At: 0}, {Color: color.Alpha(0), At: 1}},
+// nothing of itself. Blues of one family, the accent's: light from the top
+// right, and a deeper indigo low on the left, a little stronger in the
+// dark.
+func ambient() {
+	glow := func(color s.Color, x, y float32, radius float32) {
+		light := s.LightDark(color.Alpha(0.20), color.Alpha(0.26))
+		ui.Box().Style(cover, ui.GradientFill(ui.RadialGradient{
+			Stops:  []ui.GradientStop{{Color: light, At: 0}, {Color: light.Alpha(0), At: 1}},
 			Center: ui.Point{X: x, Y: y}, Radius: radius, Oklab: true,
-		})
+		})).PassThrough(true)
 	}
-	// Blues of one family, the accent's: light from the top right, and a
-	// deeper indigo low on the left.
-	glow(ui.Hex("#3d7bf2"), 0.85, 0.12, 420)
-	glow(ui.Hex("#5a62e0"), 0.15, 0.90, 400)
+	glow(s.Hex("#3d7bf2"), 0.85, 0.12, 420)
+	glow(s.Hex("#5a62e0"), 0.15, 0.90, 400)
 }
 
 // glassCard is a card of glass over the canvas's light, for what heads a
 // page: what is happening now.
-func glassCard(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().Radius(16).Material(glass.Glass{Clarity: 0.3})
+func glassCard() ui.Element {
+	return ui.Column().Style(fillWidth, s.Radius(16)).Material(glass.Glass{Clarity: 0.3})
 }
 
 // section is a titled group of rows, as System Settings lists settings.
-func section(c *ui.Context, t *ui.Theme, p palette, title, footer string, rows func()) {
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
+// Its footer, a string or a function of one, may change.
+func section[V ui.StringValue](title string, footer V, rows func()) {
+	ui.Column().Style(fillWidth, s.Gap(6)).Children(func() {
 		if title != "" {
-			sectionTitle(c, t, nil, ui.Transparent, title)
+			sectionTitle(nil, s.Transparent, title)
 		}
-		group(c, p).Gap(1).Dividers(1, p.separator).Children(rows)
-		if footer != "" {
-			ui.Text(c, footer).FontSize(11).TextColor(t.TextMuted).Wrap().Padding(0, 12)
-		}
+		group().Style(s.Gap(1)).Dividers(s.Rule{Width: 1, Color: separator}).Children(rows)
+		ui.Text(footer).Style(caption, s.Padding(0, 12)).Hidden(func() bool { return textOf(footer) == "" })
 	})
 }
 
-// group is the rounded face that rows and cards sit on, across the page.
-func group(c *ui.Context, p palette) ui.Element {
-	return card(c, p).FillWidth()
+// textOf reads a string, or a function of one.
+func textOf[V ui.StringValue](v V) string {
+	switch v := any(v).(type) {
+	case string:
+		return v
+	case func() string:
+		return v()
+	case *ui.Signal[string]:
+		return v.Get()
+	case *ui.Memo[string]:
+		return v.Get()
+	}
+	return ""
 }
+
+// group is the rounded face that rows and cards sit on, across the page.
+func group() ui.Element {
+	return card().Style(fillWidth)
+}
+
+var cardStyle = s.Of(s.Radius(14), s.Background(groupFace), s.BorderWidth(1), s.BorderColor(ring),
+	s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.04)}))
 
 // card is the rounded face alone, sized by its parent, as a grid's cell.
-func card(c *ui.Context, p palette) ui.Element {
-	return ui.Column(c).Radius(14).Background(p.group).Border(1, p.ring).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04))
+func card() ui.Element {
+	return ui.Column().Style(cardStyle)
 }
 
+var (
+	rowStyle  = s.Of(fillWidth, s.MinHeight(44), s.Padding(8, 14), s.Gap(12), s.Align(s.Center))
+	rowTitles = s.Of(flexible, s.Gap(2))
+)
+
 // row is a row of a section: a title, perhaps a line under it, and a
-// control at its end.
-func row(c *ui.Context, t *ui.Theme, title, subtitle string, control func()) {
-	ui.Row(c).FillWidth().MinHeight(44).Padding(8, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13)
-			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(11).TextColor(t.TextMuted).Wrap()
-			}
+// control at its end. The line, a string or a function of one, may change.
+func row[V ui.StringValue](title string, subtitle V, control func()) {
+	ui.Row().Style(rowStyle).Children(func() {
+		ui.Column().Style(rowTitles).Children(func() {
+			ui.Text(title).Style(s.FontSize(13))
+			ui.Text(subtitle).Style(caption).Hidden(func() bool { return textOf(subtitle) == "" })
 		})
 		if control != nil {
 			control()
@@ -345,46 +374,62 @@ func row(c *ui.Context, t *ui.Theme, title, subtitle string, control func()) {
 	})
 }
 
-// valueRow is a row showing a value at its end.
-func valueRow(c *ui.Context, t *ui.Theme, title, value string, mono bool) {
-	row(c, t, title, "", func() {
-		v := ui.Text(c, value).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+// valueRow is a row showing a value, which may change, at its end.
+func valueRow[V ui.StringValue](title string, value V, mono bool) {
+	row(title, "", func() {
+		v := ui.Text(value).Style(s.FontSize(12), muted, cut, s.Shrink(1), s.MinWidth(0))
 		if mono {
-			v.Font("Menlo").FontSize(11)
+			v.Style(s.Font("Menlo"), s.FontSize(11))
 		}
 	})
 }
 
 // badge is an icon on a flat rounded square, as System Settings marks its
-// rows; solid fills it with the tint and draws the icon white.
-func badge(c *ui.Context, glyph *ui.SVG, tint ui.Color, size float32, solid bool) {
-	b := ui.Box(c).Size(size, size).Radius(size * 0.26).Center().Transition(colorChange)
-	color := tint
+// rows; solid fills it with the tint and draws the icon white. The tint
+// and the icon, values or functions of them, may change.
+func badge[T s.ColorValue, G ui.SVGValue](glyph G, tint T, size float32, solid bool) {
+	b := ui.Box().Style(s.Width(size), s.Height(size), s.Radius(size*0.26), centered, colorChange)
+	color := s.TextColor(tint)
 	if solid {
-		b.Background(tint)
-		color = ui.RGB(255, 255, 255)
+		b.Style(s.Background(tint))
+		color = s.TextColor(white)
 	} else {
-		b.Background(tint.Alpha(0.15))
+		b.Style(s.Background(func() s.Color { return colorOf(tint).Alpha(0.15) }))
 	}
 	b.Children(func() {
-		ui.Icon(c, glyph).FontSize(size * 0.55).TextColor(color).ContentTransition(crossfade)
+		ui.Icon(glyph).Style(s.FontSize(size*0.55), color).ContentTransition(crossfade)
 	})
 }
 
+// colorOf reads a color, or a function of one.
+func colorOf[T s.ColorValue](v T) s.Color {
+	switch v := any(v).(type) {
+	case s.Color:
+		return v
+	case func() s.Color:
+		return v()
+	case *ui.Signal[s.Color]:
+		return v.Get()
+	case *ui.Memo[s.Color]:
+		return v.Get()
+	}
+	return s.Color{}
+}
+
 // pill is a short word on a rounded tint, as "Live" or "Playing".
-func pill(c *ui.Context, label string, text, background ui.Color, dot bool) {
-	ui.Row(c).Gap(5).Padding(2, 8).Radius(9).AlignItems(ui.Center).Background(background).Shrink(0).Children(func() {
-		if dot {
-			ui.Box(c).Size(6, 6).Radius(3).Background(text)
+func pill[V ui.StringValue](label V, text, background s.Color, hasDot bool) {
+	ui.Row().Style(s.Gap(5), s.Padding(2, 8), s.Radius(9), s.Align(s.Center), s.Background(background), s.NoShrink(true)).Children(func() {
+		if hasDot {
+			ui.Box().Style(dot(6), s.Background(text))
 		}
-		ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(text).SingleLine()
+		ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(text), s.SingleLine(true))
 	})
 }
 
 // statusInfo describes the MQTT connection for the views and the tray.
 type statusInfo struct {
 	phase    service.Phase
-	color    ui.Color
+	color    s.Color
 	glyph    *ui.SVG
 	label    string // short, as in the sidebar
 	headline string
@@ -394,37 +439,53 @@ type statusInfo struct {
 	action      func()
 }
 
+// sameStatus reports whether two statuses show the same: the action,
+// a function, goes with its label.
+func sameStatus(x, y statusInfo) bool {
+	return x.phase == y.phase && x.color == y.color && x.glyph == y.glyph && x.label == y.label &&
+		x.headline == y.headline && x.detail == y.detail && x.actionLabel == y.actionLabel
+}
+
+// statusMemo follows the status, waking what reads it only as it changes.
+func (a *app) statusMemo() *ui.Memo[statusInfo] {
+	return ui.NewMemoFunc(a.status, sameStatus)
+}
+
+// status describes the connection. Read in a binding, it follows the
+// configuration and the service's status.
 func (a *app) status() statusInfo {
-	phase := a.mqttStatus.Phase
+	cfg := a.cfg.Get()
+	mqtt := a.mqttStatus.Get()
+	phase := mqtt.Phase
 	switch {
-	case strings.TrimSpace(a.cfg.Broker.Host) == "":
+	case strings.TrimSpace(cfg.Broker.Host) == "":
 		return statusInfo{phase: service.PhaseIdle, color: colorGray, glyph: iconBroker, label: locales.StatusNotConfigured(),
 			headline: locales.StatusNotConfigured(), detail: locales.NoBrokerConfigured()}
-	case a.cfg.Reporting.Enabled == false:
+	case cfg.Reporting.Enabled == false:
 		return statusInfo{phase: service.PhaseIdle, color: colorGray, glyph: iconPause, label: locales.StatusPaused(),
 			headline: locales.PausedTitle(), detail: locales.PausedBody()}
 	}
 	switch phase {
 	case service.PhaseOnline:
-		if a.mqttStatus.LastError != "" {
+		if mqtt.LastError != "" {
 			// Connected, but a report did not get through: the next one
 			// tries again on the same connection.
 			return statusInfo{phase: phase, color: colorOrange, glyph: iconAlert, label: locales.StatusConnected(),
-				headline: locales.ReportFailedHeadline(), detail: a.mqttStatus.LastError}
+				headline: locales.ReportFailedHeadline(), detail: mqtt.LastError}
 		}
 		return statusInfo{phase: phase, color: colorGreen, glyph: iconCheck, label: locales.StatusConnected(),
-			headline: locales.ReportingToHomeAssistant(), detail: a.cfg.BrokerAddress()}
+			headline: locales.ReportingToHomeAssistant(), detail: cfg.BrokerAddress()}
 	case service.PhaseConnecting:
 		return statusInfo{phase: phase, color: colorOrange, glyph: iconBroker, label: locales.StatusConnecting(),
-			headline: locales.ConnectingHeadline(), detail: a.cfg.BrokerAddress()}
+			headline: locales.ConnectingHeadline(), detail: cfg.BrokerAddress()}
 	case service.PhaseError:
-		if localNetworkBlocked(a.mqttStatus.LastError, a.cfg.Broker.Host) {
+		if localNetworkBlocked(mqtt.LastError, cfg.Broker.Host) {
 			return statusInfo{phase: phase, color: colorOrange, glyph: iconAlert, label: locales.StatusConnectionError(),
 				headline: locales.LocalNetworkBlocked(), detail: locales.LocalNetworkBlockedBody(),
 				actionLabel: locales.OpenLocalNetworkSettings(), action: openLocalNetworkSettings}
 		}
 		return statusInfo{phase: phase, color: colorRed, glyph: iconAlert, label: locales.StatusConnectionError(),
-			headline: locales.CannotReachBroker(), detail: displayOr(a.mqttStatus.LastError, locales.BrokerErrorFallback())}
+			headline: locales.CannotReachBroker(), detail: displayOr(mqtt.LastError, locales.BrokerErrorFallback())}
 	default:
 		return statusInfo{phase: service.PhaseIdle, color: colorGray, glyph: iconBroker, label: locales.StatusPaused(),
 			headline: locales.WaitingToConnect(), detail: locales.WaitingDetail()}

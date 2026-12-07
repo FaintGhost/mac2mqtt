@@ -1,8 +1,11 @@
 package main
 
 import (
+	"github.com/egoist/mygo/i18n"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,7 +18,7 @@ func testApp() *app {
 	a := newApp()
 	a.applyConfig(config.Default())
 	a.configError = "MQTT broker is not configured yet."
-	a.settingsError = "Enter your MQTT broker host, then save."
+	a.settingsError.Set("Enter your MQTT broker host, then save.")
 	return a
 }
 
@@ -38,7 +41,7 @@ func TestViewShowsStatusAndAbout(t *testing.T) {
 
 func TestSettingsTabShowsBrokerFields(t *testing.T) {
 	a := testApp()
-	a.tab = tabSettings
+	a.tab.Set(tabSettings)
 	tt := ui.NewTester(a.view, 540, 700)
 	for _, want := range []string{"MQTT broker", "Host", "Port", "TLS", "Discovery", "Base topic"} {
 		if tt.HasText(want) == false {
@@ -50,17 +53,16 @@ func TestSettingsTabShowsBrokerFields(t *testing.T) {
 func TestSaveSettingsPersistsWithoutStartingService(t *testing.T) {
 	a := testApp()
 	a.cfgPath = filepath.Join(t.TempDir(), "config.json")
-	a.draft.Broker.Host = "broker.example"
-	a.draft.Broker.Port = 1883
-	a.draft.Broker.ClientID = "mac2mqtt-test"
-	a.draft.HomeAssistant.DeviceName = "Test Mac"
-	a.draft.HomeAssistant.BaseTopic = "mac2mqtt/test"
-	a.draft.Reporting.Enabled = false
-	a.editPort = 1883
-	a.editInterval = 30
+	a.draft.host.Set("broker.example")
+	a.draft.clientID.Set("mac2mqtt-test")
+	a.draft.deviceName.Set("Test Mac")
+	a.draft.baseTopic.Set("mac2mqtt/test")
+	a.draft.reporting.Set(false)
+	a.draft.port.Set(1883)
+	a.draft.interval.Set(30)
 	a.saveSettings()
-	if a.settingsError != "" {
-		t.Fatalf("save failed: %s", a.settingsError)
+	if err := a.settingsError.Peek(); err != "" {
+		t.Fatalf("save failed: %s", err)
 	}
 	cfg, exists, err := config.Load(a.cfgPath)
 	if err != nil || exists == false {
@@ -76,17 +78,17 @@ func TestSaveSettingsPersistsWithoutStartingService(t *testing.T) {
 func TestSettingsSaveAsTheyChange(t *testing.T) {
 	a := connectedTestApp()
 	a.cfgPath = filepath.Join(t.TempDir(), "config.json")
-	a.tab = tabSettings
+	a.tab.Set(tabSettings)
 	tt := ui.NewTester(a.view, 820, 660)
 	tt.Frame()
 	if tt.HasText("Save & Reconnect") {
 		t.Errorf("settings still has a save button")
 	}
-	a.draft.Reporting.Enabled = false
-	a.draft.HomeAssistant.DeviceName = "Studio"
+	a.draft.reporting.Set(false)
+	a.draft.deviceName.Set("Studio")
 	tt.Frame()
-	if a.settingsError != "" {
-		t.Fatalf("save failed: %s", a.settingsError)
+	if err := a.settingsError.Peek(); err != "" {
+		t.Fatalf("save failed: %s", err)
 	}
 	cfg, exists, err := config.Load(a.cfgPath)
 	if err != nil || !exists {
@@ -97,16 +99,69 @@ func TestSettingsSaveAsTheyChange(t *testing.T) {
 	}
 }
 
+// TestSettingsSaveAfterEditing checks that a field being typed in does not
+// save at each key, nor as the focus moves on to another field, and that
+// the edit saves once no field has the focus: on a switch, or as another
+// tab is chosen.
+func TestSettingsSaveAfterEditing(t *testing.T) {
+	field := func(tt *ui.Tester, title string) ui.Point {
+		r, ok := tt.Find(title)
+		if !ok {
+			t.Fatalf("no %s row; texts: %q", title, tt.Texts())
+		}
+		return ui.Point{X: 660, Y: r.Y + r.H/2}
+	}
+	for _, leave := range []struct {
+		name string
+		by   func(tt *ui.Tester) error
+	}{
+		{"to a switch", func(tt *ui.Tester) error { return tt.Click("TLS") }},
+		{"to another tab", func(tt *ui.Tester) error { return tt.Click("Overview") }},
+	} {
+		t.Run(leave.name, func(t *testing.T) {
+			a := connectedTestApp()
+			a.cfgPath = filepath.Join(t.TempDir(), "config.json")
+			cfg := a.cfg.Peek()
+			cfg.Reporting.Enabled = false
+			a.applyConfig(cfg)
+			a.tab.Set(tabSettings)
+			tt := ui.NewTester(a.view, 820, 660)
+			tt.Frame()
+			tt.ClickAt(field(tt, "Host"))
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("broker.test")
+			if got := a.draft.host.Peek(); got != "broker.test" {
+				t.Fatalf("typed into the wrong place: host field = %q", got)
+			}
+			tt.ClickAt(field(tt, "Port"))
+			if got := a.cfg.Peek().Broker.Host; got != "192.168.1.10" {
+				t.Fatalf("saved while editing: host = %q", got)
+			}
+			if err := leave.by(tt); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if got := a.cfg.Peek().Broker.Host; got != "broker.test" {
+				t.Errorf("host = %q after leaving the field, want broker.test", got)
+			}
+			if a.editing.Peek() {
+				t.Errorf("still editing after leaving the field")
+			}
+			cleanGraph(t, tt)
+		})
+	}
+}
+
 func TestSaveDisabledConfigWithoutBrokerHost(t *testing.T) {
 	a := testApp()
 	a.cfgPath = filepath.Join(t.TempDir(), "config.json")
-	a.draft.Reporting.Enabled = false
-	a.draft.Broker.Host = ""
-	a.editPort = 1883
-	a.editInterval = 30
+	a.draft.reporting.Set(false)
+	a.draft.host.Set("")
+	a.draft.port.Set(1883)
+	a.draft.interval.Set(30)
 	a.saveSettings()
-	if a.settingsError != "" {
-		t.Fatalf("save failed: %s", a.settingsError)
+	if err := a.settingsError.Peek(); err != "" {
+		t.Fatalf("save failed: %s", err)
 	}
 	cfg, exists, err := config.Load(a.cfgPath)
 	if err != nil || exists == false {
@@ -118,7 +173,7 @@ func TestSaveDisabledConfigWithoutBrokerHost(t *testing.T) {
 }
 
 func TestCleanupTopics(t *testing.T) {
-	old := testApp().cfg
+	old := testApp().cfg.Peek()
 	old.Broker.Host = "broker.example"
 	old.HomeAssistant.DiscoveryPrefix = "homeassistant"
 	old.HomeAssistant.BaseTopic = "mac2mqtt/old"
@@ -159,11 +214,11 @@ func TestStatus(t *testing.T) {
 	if st := a.status(); st.label != locales.StatusConnected() || st.phase != service.PhaseOnline {
 		t.Errorf("online = %+v", st)
 	}
-	a.mqttStatus.Phase, a.mqttStatus.LastError = service.PhaseError, "refused"
+	a.mqttStatus.Set(service.Status{Phase: service.PhaseError, LastError: "refused"})
 	if st := a.status(); st.label != locales.StatusConnectionError() || st.detail != "refused" {
 		t.Errorf("error = %+v", st)
 	}
-	a.cfg.Reporting.Enabled = false
+	a.editConfig(func(c *config.Config) { c.Reporting.Enabled = false })
 	if st := a.status(); st.label != locales.StatusPaused() || st.phase != service.PhaseIdle {
 		t.Errorf("paused = %+v", st)
 	}
@@ -188,9 +243,56 @@ func TestLocalNetworkBlocked(t *testing.T) {
 		}
 	}
 	a := connectedTestApp()
-	a.cfg.Broker.Host = "192.168.50.86"
-	a.mqttStatus.Phase, a.mqttStatus.LastError = service.PhaseError, refused
+	a.editConfig(func(c *config.Config) { c.Broker.Host = "192.168.50.86" })
+	a.mqttStatus.Set(service.Status{Phase: service.PhaseError, LastError: refused})
 	if st := a.status(); st.headline != locales.LocalNetworkBlocked() || st.action == nil {
 		t.Errorf("status = %+v, want the Local Network hint with its action", st)
+	}
+}
+
+// TestLanguageAppliesAtOnce checks that a language chosen in Settings
+// applies and saves, without the settings' autosaving taking it first.
+func TestLanguageAppliesAtOnce(t *testing.T) {
+	var set []string
+	defer func(was func(string)) { setLocale = was }(setLocale)
+	setLocale = func(tag string) { set = append(set, tag) }
+
+	a := connectedTestApp()
+	a.cfgPath = filepath.Join(t.TempDir(), "config.json")
+	a.tab.Set(tabSettings)
+	tt := ui.NewTester(a.view, 820, 660)
+	tt.Frame()
+	a.draft.language.Set("zh-Hans")
+	tt.Frame()
+	if !slices.Equal(set, []string{"zh-Hans"}) {
+		t.Errorf("locales set = %q, want [zh-Hans]", set)
+	}
+	cfg, _, err := config.Load(a.cfgPath)
+	if err != nil || cfg.UI.Language != "zh-Hans" {
+		t.Errorf("saved language = %q (%v), want zh-Hans", cfg.UI.Language, err)
+	}
+}
+
+// TestLastCheckFollowsTime checks that how long ago the last update check
+// was moves on as time does, with nothing else changing.
+func TestLastCheckFollowsTime(t *testing.T) {
+	defer i18n.SetLocaleFunc(func() string { return "en" })
+	i18n.SetLocaleFunc(func() string { return "en" })
+	a := connectedTestApp()
+	a.lastUpdateCheck.Set(time.Unix(1_000_000, 0)) // the Tester's clock
+	a.tab.Set(tabSettings)
+	tt := ui.NewTester(a.view, 820, 660)
+	tt.Frame()
+	if !tt.HasText("now") {
+		t.Fatalf("no last check; texts: %q", tt.Texts())
+	}
+	tt.Advance(5 * time.Minute)
+	if !tt.HasText("5 minutes ago") {
+		t.Errorf("last check did not move on; texts: %q", tt.Texts())
+	}
+	a.tab.Set(tabAbout)
+	tt.Frame()
+	if tt.Timers() > 0 {
+		t.Errorf("%d timers left with the page gone", tt.Timers())
 	}
 }
