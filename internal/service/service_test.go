@@ -1221,16 +1221,20 @@ func TestManagerOffersAndSetsTheAudioOutput(t *testing.T) {
 	defer cancel()
 	go m.Run(ctx)
 	topic := "mac2mqtt/test/output/set"
-	waitFor(t, func() bool { return fake.handler(topic) != nil })
-
+	// The command's topic is subscribed before discovery publishes: wait
+	// for the select's discovery too.
 	var config map[string]any
-	for _, msg := range fake.messages() {
-		if strings.Contains(msg.topic, "/audio_output/config") {
-			if err := json.Unmarshal(msg.body, &config); err != nil {
-				t.Fatal(err)
+	waitFor(t, func() bool {
+		for _, msg := range fake.messages() {
+			if strings.Contains(msg.topic, "/audio_output/config") {
+				if err := json.Unmarshal(msg.body, &config); err != nil {
+					t.Fatal(err)
+				}
+				return fake.handler(topic) != nil
 			}
 		}
-	}
+		return false
+	})
 	if options, _ := config["options"].([]any); len(options) != 2 || options[1] != "AirPods Pro" {
 		t.Errorf("audio output options = %v", config["options"])
 	}
