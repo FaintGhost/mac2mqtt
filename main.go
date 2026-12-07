@@ -6,14 +6,14 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater/native"
+	"github.com/egoist/mygo/plugins/updater"
 )
 
 func main() {
 	a := newApp()
 	// Updates from the GitHub releases, in the update window that Mac
 	// users know from Sparkle, drawn in native UI.
-	mygo.Use(native.Plugin)
+	mygo.Use(updater.Plugin)
 	// Not translated: the name keys the user data directory, which holds
 	// the configuration, and the single instance lock.
 	mygo.App.SetName("Mac2MQTT")

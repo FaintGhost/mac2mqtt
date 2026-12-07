@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mac2mqtt/internal/homeassistant"
@@ -12,7 +13,7 @@ import (
 type entityGroup struct {
 	id    string
 	glyph *ui.SVG
-	tint  ui.Color
+	tint  s.Color
 	title func() string
 	about func() string
 }
@@ -29,103 +30,111 @@ var entityGroups = []entityGroup{
 	{homeassistant.GroupDiagnostics, iconDiagnostics, colorGray, locales.GroupDiagnosticsTitle, locales.GroupDiagnosticsBody},
 }
 
-func (a *app) entitiesPage(c *ui.Context, t *ui.Theme, p palette) {
-	a.page(c, t, p, locales.PageEntitiesTitle(), 0, nil, func() {
-		a.entitiesSummary(c, t, p)
-		section(c, t, p, locales.PublishedToHomeAssistant(), "", func() {
-			for i, g := range entityGroups {
-				// Without a camera or a microphone there is nothing to choose.
-				if g.id == homeassistant.GroupActivity && !a.hasCameraOrMicrophone() {
-					continue
-				}
-				c.Key(g.id)
-				ui.Row(c).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-					badge(c, g.glyph, g.tint, 28, true)
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						title := ui.Text(c, g.title()).FontSize(13)
-						if !a.publishing[i] {
-							title.TextColor(t.TextMuted)
-						}
-						ui.Text(c, g.about()).FontSize(11).TextColor(t.TextMuted).Wrap()
+// shown reports whether the group shows: without a camera or a
+// microphone, there is nothing of Activity to choose. Read in a binding,
+// it follows what the Mac reports.
+func (a *app) shown(g entityGroup) bool {
+	return g.id != homeassistant.GroupActivity || hasCameraOrMicrophone(a.latest.Get())
+}
+
+var (
+	entityRow   = s.Of(fillWidth, s.MinHeight(52), s.Padding(8, 14), s.Gap(12), s.Align(s.Center))
+	entityValue = s.Of(s.FontSize(12), muted, cut, s.MaxWidth(150))
+)
+
+func (a *app) entitiesPage() {
+	a.entitiesSummary()
+	section(locales.PublishedToHomeAssistant(), "", func() {
+		for i, g := range entityGroups {
+			on := a.publishing[i]
+			ui.Show(func() bool { return a.shown(g) }, func() {
+				ui.Row().Key(g.id).Style(entityRow).Children(func() {
+					badge(g.glyph, g.tint, 28, true)
+					ui.Column().Style(rowTitles).Children(func() {
+						ui.Text(g.title).Style(s.FontSize(13), s.When(func() bool { return !on.Get() }, muted))
+						ui.Text(g.about).Style(caption)
 					})
-					value := a.groupValue(g.id)
-					if !a.publishing[i] {
-						value = locales.GroupOff()
-					}
-					ui.Text(c, value).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").MaxWidth(150).ContentTransition(crossfade)
-					if ui.Switch(c, &a.publishing[i]).Label(g.title()).Changed() {
-						a.setPublishes(g.id, a.publishing[i])
-					}
+					ui.Text(func() string {
+						if !on.Get() {
+							return locales.GroupOff()
+						}
+						return a.groupValue(g.id)
+					}).Style(entityValue).ContentTransition(crossfade)
+					ui.Switch(on, "").Label(g.title()).OnChange(func() { a.setPublishes(g.id, on.Peek()) })
 				})
-			}
-		})
-		if a.cfg.HomeAssistant.Publishes(homeassistant.GroupMedia) {
-			a.mediaPlayerSection(c, t, p)
+			})
 		}
-		section(c, t, p, locales.HomeAssistantTitle(), locales.RefreshAlwaysPublished(), func() {
-			valueRow(c, t, locales.DeviceLabel(), a.cfg.HomeAssistant.DeviceName, false)
-			valueRow(c, t, locales.DiscoveryLabel(), a.cfg.HomeAssistant.DiscoveryPrefix, true)
-			valueRow(c, t, locales.StateTopicLabel(), a.cfg.StateTopic(), true)
-			valueRow(c, t, locales.EntitiesStatLabel(), locales.EntityCount(len(a.publishedEntities())), false)
-		})
+	})
+	ui.Show(func() bool { return a.cfg.Get().HomeAssistant.Publishes(homeassistant.GroupMedia) }, a.mediaPlayerSection)
+	section(locales.HomeAssistantTitle(), locales.RefreshAlwaysPublished(), func() {
+		valueRow(locales.DeviceLabel(), func() string { return a.cfg.Get().HomeAssistant.DeviceName }, false)
+		valueRow(locales.DiscoveryLabel(), func() string { return a.cfg.Get().HomeAssistant.DiscoveryPrefix }, true)
+		valueRow(locales.StateTopicLabel(), func() string { return a.cfg.Get().StateTopic() }, true)
+		valueRow(locales.EntitiesStatLabel(), func() string { return locales.EntityCount(len(a.publishedEntities())) }, false)
 	})
 }
+
+var groupCount = s.Of(s.FontSize(11.5), s.FontWeight(600), muted, s.Padding(3, 10), s.Radius(11), s.Background(fillColor),
+	s.SingleLine(true), s.NoShrink(true))
 
 // entitiesSummary heads the page: how many entities Home Assistant has from
 // this Mac, and how many groups are on and off. Counts, not a progress:
 // nothing is left to finish.
-func (a *app) entitiesSummary(c *ui.Context, t *ui.Theme, p palette) {
-	on, off := 0, 0
-	for i, g := range entityGroups {
-		if g.id == homeassistant.GroupActivity && !a.hasCameraOrMicrophone() {
-			continue
+func (a *app) entitiesSummary() {
+	type counts struct{ on, off int }
+	count := ui.NewMemo(func() counts {
+		var n counts
+		for i, g := range entityGroups {
+			if !a.shown(g) {
+				continue
+			}
+			if a.publishing[i].Get() {
+				n.on++
+			} else {
+				n.off++
+			}
 		}
-		if a.publishing[i] {
-			on++
-		} else {
-			off++
-		}
-	}
-	group(c, p).Padding(16).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			badge(c, iconEntities, colorBlue, 40, true)
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, locales.EntitiesSummary(len(a.publishedEntities()))).FontSize(15).FontWeight(650).Wrap().ContentTransition(rolling)
-				ui.Text(c, locales.EntitiesSummaryBody()).FontSize(12).TextColor(t.TextMuted).Wrap()
+		return n
+	})
+	group().Style(s.Padding(16)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+			badge(iconEntities, colorBlue, 40, true)
+			ui.Column().Style(flexible, s.Gap(3)).Children(func() {
+				ui.Text(func() string { return locales.EntitiesSummary(len(a.publishedEntities())) }).Style(headline).ContentTransition(rolling)
+				ui.Text(locales.EntitiesSummaryBody()).Style(cardLine)
 			})
-			count := func(label string) {
-				ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(3, 10).Radius(11).Background(p.fill).SingleLine().Shrink(0).ContentTransition(rolling)
-			}
-			c.Key("on")
-			count(locales.GroupsOn(on))
-			if off > 0 {
-				c.Key("off")
-				ui.Box(c).Transition(appear).Children(func() { count(locales.GroupsOff(off)) })
-			}
+			ui.Text(func() string { return locales.GroupsOn(count.Get().on) }).Key("on").Style(groupCount).ContentTransition(rolling)
+			ui.Show(func() bool { return count.Get().off > 0 }, func() {
+				ui.Box().Key("off").Style(appear).Children(func() {
+					ui.Text(func() string { return locales.GroupsOff(count.Get().off) }).Style(groupCount).ContentTransition(rolling)
+				})
+			})
 		})
 	})
 }
 
 // mediaPlayerSection explains the two ways to a media_player entity in
 // Home Assistant, whose MQTT integration has none of its own.
-func (a *app) mediaPlayerSection(c *ui.Context, t *ui.Theme, p palette) {
-	section(c, t, p, locales.MediaPlayerTitle(), locales.MediaPlayerFooter(), func() {
-		row(c, t, locales.HacsPlayerTitle(), locales.HacsPlayerBody(), func() {
-			ui.Button(c, locales.OpenIntegration()).OnClick(func() {
+func (a *app) mediaPlayerSection() {
+	section(locales.MediaPlayerTitle(), locales.MediaPlayerFooter(), func() {
+		row(locales.HacsPlayerTitle(), locales.HacsPlayerBody(), func() {
+			ui.Button(locales.OpenIntegration()).OnClick(func() {
 				mygo.Shell.OpenExternal("https://github.com/bkbilly/mqtt_media_player")
 			})
 		})
-		row(c, t, locales.UniversalPlayerTitle(), locales.UniversalPlayerBody(), func() {
-			label := locales.CopyYAML()
-			if a.copiedYAML {
-				label = locales.Copied()
-			}
-			ui.Button(c, label).OnClick(func() {
+		row(locales.UniversalPlayerTitle(), locales.UniversalPlayerBody(), func() {
+			ui.Button(func() string {
+				if a.copiedYAML.Get() {
+					return locales.Copied()
+				}
+				return locales.CopyYAML()
+			}).OnClick(func() {
+				cfg := a.cfg.Peek()
 				mygo.Clipboard.WriteText(homeassistant.UniversalMediaPlayerYAML(homeassistant.Options{
-					BaseTopic: a.cfg.HomeAssistant.BaseTopic,
-					Device:    homeassistant.Device{ID: a.cfg.NodeID(), Name: a.cfg.HomeAssistant.DeviceName},
+					BaseTopic: cfg.HomeAssistant.BaseTopic,
+					Device:    homeassistant.Device{ID: cfg.NodeID(), Name: cfg.HomeAssistant.DeviceName},
 				}))
-				a.copiedYAML = true
+				a.copiedYAML.Set(true)
 			})
 		})
 	})

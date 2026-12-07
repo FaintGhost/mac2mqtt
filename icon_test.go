@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,10 +39,10 @@ func TestIconPNG(t *testing.T) {
 // renderIcon draws the app icon size pixels square.
 func renderIcon(size int) *image.RGBA {
 	marks := ui.MustParseSVG([]byte(iconMarks))
-	return ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Absolute().Left(100).Top(100).Size(824, 824).Radius(186).
-			Gradient(ui.Hex("#22262d"), ui.Hex("#0d0f12"), 180).Border(2, ui.RGBA(255, 255, 255, 0.12))
-		ui.Image(c, marks).Absolute().Left(0).Top(0).Size(1024, 1024)
+	return ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Position(s.Absolute), s.Left(100), s.Top(100), s.Radius(186), ui.GradientFill(ui.LinearGradient{From: s.Hex("#22262d"), To: s.Hex("#0d0f12"), Angle: 180}), s.BorderWidth(2), s.BorderColor(s.RGBA(255, 255, 255, 0.12)), s.Width(824), s.Height(824))
+		ui.Image(marks).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(1024), s.Height(1024))
 	}, 1024, 1024, float32(size)/1024)
 }

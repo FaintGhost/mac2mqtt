@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Upgrade MyGo to [v1.0.0-beta.3](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.3)
+  and move the window to its signal model: the view is built once, and a
+  report, a status or a setting that changes redraws only what shows it,
+  rather than the whole window. The settings save from what the fields hold
+  as they lose the focus, or as the window closes while one is edited; the
+  playing position, and how long ago updates were checked, move on by
+  themselves. Choosing a language applies it without reconnecting.
+
 ## 0.4.18
 
 - The Volume and Mute entities follow the output sound plays through. A

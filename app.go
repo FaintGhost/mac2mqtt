@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mac2mqtt/internal/config"
@@ -33,86 +34,78 @@ type app struct {
 	version string
 
 	cfgPath string
-	cfg     config.Config
-	draft   config.Config
-	// Numeric fields edit float64 values while the user types.
-	editPort     float64
-	editInterval float64
+	// cfg is the configuration in effect; draft, the settings as Settings
+	// edits them.
+	cfg   *ui.Signal[config.Config]
+	draft settingsDraft
 
 	win  *mygo.Window
 	tray *mygo.Tray
 	// openTrayMenu is retained only while the popup is tracking. Its items
 	// update in place so the status follows MQTT while the menu is open.
 	openTrayMenu *mygo.Menu
-	tab          int
-	latest       system.Snapshot
+	tab          *ui.Signal[int]
+	latest       *ui.Signal[system.Snapshot]
 
-	mqttStatus    service.Status
-	settingsError string
+	mqttStatus    *ui.Signal[service.Status]
+	settingsError *ui.Signal[string]
 	// editing is whether a field of Settings has the focus: its changes
 	// save once it loses it. tried is the last draft saving refused, not
 	// tried again until it changes.
-	editing     bool
+	editing     *ui.Signal[bool]
 	tried       *config.Config
 	configError string
 	quitting    atomic.Bool
 
 	// publishing mirrors the published entity groups, in entityGroups'
 	// order, for the switches that turn them on and off.
-	publishing []bool
+	publishing []*ui.Signal[bool]
 	// skipMedia is true while Now Playing is not published, so that
 	// snapshots, on the service's goroutine, do not read it.
 	skipMedia atomic.Bool
 
-	openAtLogin        bool
-	loginNeedsApproval bool
-	loginError         string
+	openAtLogin        *ui.Signal[bool]
+	loginNeedsApproval *ui.Signal[bool]
+	loginError         *ui.Signal[string]
 	trayPhase          service.Phase
 	// menuIcons are the tray menu's icons, made once per glyph or color.
 	menuIcons map[any]*mygo.MenuIcon
 
 	// appIcons are the icons of the apps that played, as the Now Playing
 	// card shows them; a nil entry is one being fetched or missing.
-	appIcons map[string]*ui.Bitmap
-	// windowSize is the window's, as the last frame laid it out.
-	windowSize ui.Rect
+	appIcons *ui.Signal[map[string]*ui.Bitmap]
 
 	// The first setup: the brokers found on the network, and the last
 	// test of the connection's settings.
-	found      []discover.Broker
-	searching  bool
-	testing    bool
-	testResult string
-	testFailed bool
+	found      *ui.Signal[[]discover.Broker]
+	searching  *ui.Signal[bool]
+	testing    *ui.Signal[bool]
+	testResult *ui.Signal[string]
+	testFailed *ui.Signal[bool]
 
 	// Remote unlocking: whether the Keychain has what it needs, and what
 	// Settings is typing in.
 	unlocker          *unlocker
-	unlockHasPassword bool
-	unlockHasPIN      bool
-	// requirePIN is the Require PIN switch, the opposite of
-	// UnlockWithoutPIN.
-	requirePIN     bool
-	unlockPassword string
-	unlockPIN      string
-	unlockSaving   bool
-	unlockNote     string
-	unlockFailed   bool
+	unlockHasPassword *ui.Signal[bool]
+	unlockHasPIN      *ui.Signal[bool]
+	unlockPassword    *ui.Signal[string]
+	unlockPIN         *ui.Signal[string]
+	unlockSaving      *ui.Signal[bool]
+	unlockNote        *ui.Signal[string]
+	unlockFailed      *ui.Signal[bool]
 	// The last time Home Assistant asked to unlock, and how it went.
-	unlockLastAt     time.Time
-	unlockLastResult string
-	unlockLastFailed bool
+	unlockLast *ui.Signal[unlockAttempt]
 
 	uiMu       sync.Mutex
 	uiQueue    []func()
 	uiRunning  bool
-	copiedYAML bool
+	copiedYAML *ui.Signal[bool]
 
 	// The updater's preferences, as the Settings switches show them.
-	autoUpdateChecks    bool
-	autoUpdateDownloads bool
-	lastUpdateCheck     time.Time
-	availableUpdate     string
+	autoUpdateChecks    *ui.Signal[bool]
+	autoUpdateDownloads *ui.Signal[bool]
+	lastUpdateCheck     *ui.Signal[time.Time]
+	availableUpdate     *ui.Signal[string]
 
 	collector  *system.Collector
 	controller *system.Controller
@@ -139,7 +132,53 @@ func newApp() *app {
 	if v == "" {
 		v = fallbackVersion
 	}
-	return &app{version: v}
+	a := &app{
+		version: v,
+		// Whole values a write replaces, whatever it changed: what reads
+		// them derives what it shows, and changes only as that does.
+		cfg:     ui.NewSignalFunc(config.Default(), nil),
+		latest:  ui.NewSignalFunc(system.Snapshot{}, nil),
+		draft:   newSettingsDraft(),
+		editing: ui.NewSignal(false),
+
+		tab:                 ui.NewSignal(tabOverview),
+		mqttStatus:          ui.NewSignal(service.Status{}),
+		settingsError:       ui.NewSignal(""),
+		openAtLogin:         ui.NewSignal(false),
+		loginNeedsApproval:  ui.NewSignal(false),
+		loginError:          ui.NewSignal(""),
+		appIcons:            ui.NewSignalFunc(map[string]*ui.Bitmap{}, nil),
+		found:               ui.NewSignalFunc([]discover.Broker(nil), nil),
+		searching:           ui.NewSignal(false),
+		testing:             ui.NewSignal(false),
+		testResult:          ui.NewSignal(""),
+		testFailed:          ui.NewSignal(false),
+		unlockHasPassword:   ui.NewSignal(false),
+		unlockHasPIN:        ui.NewSignal(false),
+		unlockPassword:      ui.NewSignal(""),
+		unlockPIN:           ui.NewSignal(""),
+		unlockSaving:        ui.NewSignal(false),
+		unlockNote:          ui.NewSignal(""),
+		unlockFailed:        ui.NewSignal(false),
+		unlockLast:          ui.NewSignal(unlockAttempt{}),
+		copiedYAML:          ui.NewSignal(false),
+		autoUpdateChecks:    ui.NewSignal(false),
+		autoUpdateDownloads: ui.NewSignal(false),
+		lastUpdateCheck:     ui.NewSignal(time.Time{}),
+		availableUpdate:     ui.NewSignal(""),
+	}
+	a.publishing = make([]*ui.Signal[bool], len(entityGroups))
+	for i := range a.publishing {
+		a.publishing[i] = ui.NewSignal(false)
+	}
+	return a
+}
+
+// editConfig changes the configuration in effect, as fn edits it.
+func (a *app) editConfig(fn func(c *config.Config)) {
+	cfg := a.cfg.Peek()
+	fn(&cfg)
+	a.cfg.Set(cfg)
 }
 
 func (a *app) ready() {
@@ -153,14 +192,14 @@ func (a *app) ready() {
 	cfg, exists, loadErr := config.Load(a.cfgPath)
 	a.applyConfig(cfg)
 	// The app's language follows the system unless the user chose one.
-	mygo.App.SetLocale(a.cfg.UI.Language)
+	mygo.App.SetLocale(a.cfg.Peek().UI.Language)
 
 	if loadErr != nil {
 		a.configError = loadErr.Error()
-		a.settingsError = locales.ErrorReadConfig(a.cfgPath, loadErr.Error())
-	} else if a.cfg.Broker.Host == "" {
+		a.settingsError.Set(locales.ErrorReadConfig(a.cfgPath, loadErr.Error()))
+	} else if a.cfg.Peek().Broker.Host == "" {
 		a.configError = locales.ErrorNotConfigured()
-		a.settingsError = locales.ErrorEnterHost()
+		a.settingsError.Set(locales.ErrorEnterHost())
 	}
 	a.collector = system.NewCollector(a.version)
 	a.controller = system.NewController()
@@ -188,13 +227,13 @@ func (a *app) ready() {
 	// which leads to the broker's settings; on Settings when the
 	// configuration could not be read, which says why. Otherwise the app
 	// starts in the menu bar, with no window to keep in memory.
-	if exists == false || a.cfg.Broker.Host == "" || loadErr != nil {
-		a.tab = tabOverview
+	if exists == false || a.cfg.Peek().Broker.Host == "" || loadErr != nil {
+		a.tab.Set(tabOverview)
 		if loadErr != nil {
-			a.tab = tabSettings
+			a.tab.Set(tabSettings)
 		}
 		a.showWindow()
-		if a.cfg.Broker.Host == "" {
+		if a.cfg.Peek().Broker.Host == "" {
 			a.findBrokers()
 		}
 	}
@@ -206,14 +245,10 @@ func (a *app) ready() {
 
 func (a *app) applyConfig(cfg config.Config) {
 	cfg.Normalize()
-	a.cfg = cfg
-	a.draft = cfg
-	a.editPort = float64(cfg.Broker.Port)
-	a.editInterval = float64(cfg.Reporting.IntervalSeconds)
-	a.requirePIN = !cfg.HomeAssistant.UnlockWithoutPIN
-	a.publishing = make([]bool, len(entityGroups))
+	a.cfg.Set(cfg)
+	a.draft.load(cfg)
 	for i, g := range entityGroups {
-		a.publishing[i] = cfg.HomeAssistant.Publishes(g.id)
+		a.publishing[i].Set(cfg.HomeAssistant.Publishes(g.id))
 	}
 	a.skipMedia.Store(!cfg.HomeAssistant.Publishes(homeassistant.GroupMedia))
 }
@@ -223,8 +258,8 @@ func (a *app) saveConfig() {
 	if a.cfgPath == "" {
 		return
 	}
-	if err := a.cfg.Save(a.cfgPath); err != nil {
-		a.settingsError = err.Error()
+	if err := a.cfg.Peek().Save(a.cfgPath); err != nil {
+		a.settingsError.Set(err.Error())
 	}
 }
 
@@ -232,10 +267,13 @@ func (a *app) saveConfig() {
 // the service reconnects, publishing the discovery of what is on and
 // clearing that of what is off.
 func (a *app) setPublishes(group string, on bool) {
-	a.cfg.HomeAssistant.SetPublishes(group, on)
-	a.draft.HomeAssistant.DisabledGroups = a.cfg.HomeAssistant.DisabledGroups
-	a.skipMedia.Store(!a.cfg.HomeAssistant.Publishes(homeassistant.GroupMedia))
-	if a.cfg.Validate() == nil {
+	a.editConfig(func(c *config.Config) { c.HomeAssistant.SetPublishes(group, on) })
+	cfg := a.cfg.Peek()
+	for i, g := range entityGroups {
+		a.publishing[i].Set(cfg.HomeAssistant.Publishes(g.id))
+	}
+	a.skipMedia.Store(!cfg.HomeAssistant.Publishes(homeassistant.GroupMedia))
+	if cfg.Validate() == nil {
 		a.saveConfig()
 	}
 	a.refreshSnapshot()
@@ -247,12 +285,13 @@ func (a *app) setPublishes(group string, on bool) {
 // which MyGo reports as an error naming Login Items.
 func (a *app) setOpenAtLogin(open bool) {
 	err := mygo.App.SetOpenAtLogin(open)
-	a.loginError = ""
-	a.loginNeedsApproval = open && err != nil && strings.Contains(err.Error(), "Login Items")
-	if err != nil && !a.loginNeedsApproval {
-		a.loginError = locales.ErrorOpenAtLogin(err.Error())
+	approval := open && err != nil && strings.Contains(err.Error(), "Login Items")
+	a.loginNeedsApproval.Set(approval)
+	a.loginError.Set("")
+	if err != nil && !approval {
+		a.loginError.Set(locales.ErrorOpenAtLogin(err.Error()))
 	}
-	a.openAtLogin = mygo.App.OpenAtLogin() || a.loginNeedsApproval
+	a.openAtLogin.Set(mygo.App.OpenAtLogin() || approval)
 	a.updateOpenTrayMenu()
 }
 
@@ -260,9 +299,10 @@ func (a *app) setOpenAtLogin(open bool) {
 // allow or remove it in System Settings while the app runs.
 func (a *app) readOpenAtLogin() {
 	if mygo.App.OpenAtLogin() {
-		a.openAtLogin, a.loginNeedsApproval = true, false
-	} else if !a.loginNeedsApproval {
-		a.openAtLogin = false
+		a.openAtLogin.Set(true)
+		a.loginNeedsApproval.Set(false)
+	} else if !a.loginNeedsApproval.Peek() {
+		a.openAtLogin.Set(false)
 	}
 }
 
@@ -289,11 +329,14 @@ func (a *app) createWindow() {
 		if a.win == win {
 			a.win = nil
 		}
+		// A field being edited saves as the window goes, with its view.
+		a.editing.Set(false)
+		a.autosave()
 	})
 }
 
-// ui runs fn on the main thread, where the app's state lives, then redraws
-// the window if one is open. It returns at once, and runs fns in the order
+// ui runs fn on the main thread, where the app's state and its signals
+// live, as the window's handlers run if one is open. It returns at once, and runs fns in the order
 // they came: the MQTT service reports its status through it, and must not
 // wait for the main thread, which may be waiting for it to stop.
 func (a *app) ui(fn func()) {
@@ -318,12 +361,18 @@ func (a *app) runUI() {
 		fns := a.uiQueue
 		a.uiQueue = nil
 		a.uiMu.Unlock()
-		mygo.RunOnMain(func() {
+		run := func() {
 			for _, fn := range fns {
 				fn()
 			}
+		}
+		mygo.RunOnMain(func() {
+			// Through the window, when one is open, as its handlers run:
+			// the signals they set wake what shows them once, together.
 			if a.win != nil {
-				a.win.Invalidate()
+				a.win.Update(run)
+			} else {
+				run()
 			}
 		})
 	}
@@ -358,17 +407,18 @@ func (a *app) createTray() {
 
 func (a *app) trayMenu() *mygo.Menu {
 	st := a.status()
-	configured := strings.TrimSpace(a.cfg.Broker.Host) != ""
+	cfg := a.cfg.Peek()
+	configured := strings.TrimSpace(cfg.Broker.Host) != ""
 	// The status and what plays read as items, not grayed out, and open
 	// the window, where they show in full.
 	open := func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }
 	// Each reads on two lines: the state, and what it is of.
 	broker := ""
 	if configured {
-		broker = a.cfg.BrokerAddress()
+		broker = cfg.BrokerAddress()
 	}
 	items := []*mygo.MenuItem{{ID: "status", Label: st.label, Subtitle: broker, Icon: a.statusDot(st.color), Click: open}}
-	if m := a.latest.Media; m != nil {
+	if m := a.latest.Peek().Media; m != nil {
 		items = append(items, &mygo.MenuItem{Label: truncate(m.Title, 40), Subtitle: truncate(m.Artist, 40), Icon: a.menuIcon(iconMusic), Click: open})
 	}
 	// Every item has an icon, so that the labels line up in one column.
@@ -378,19 +428,19 @@ func (a *app) trayMenu() *mygo.Menu {
 		update.Label = locales.MenuUpdateTo(v)
 	}
 	pause, pauseGlyph := locales.MenuPauseReporting(), iconPause
-	if !a.cfg.Reporting.Enabled {
+	if !cfg.Reporting.Enabled {
 		pause, pauseGlyph = locales.MenuResumeReporting(), iconPlay
 	}
 	items = append(items,
 		mygo.Separator(),
 		&mygo.MenuItem{Label: locales.MenuOpenApp(), Icon: a.menuIcon(iconOverview), Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
 		&mygo.MenuItem{ID: "publish", Label: locales.MenuPublishNow(), Icon: a.menuIcon(iconSend), Disabled: st.phase != service.PhaseOnline, Click: func(*mygo.MenuItem, *mygo.Window) { a.publishNow() }},
-		&mygo.MenuItem{ID: "reconnect", Label: locales.MenuReconnect(), Icon: a.menuIcon(iconRefresh), Disabled: !configured || !a.cfg.Reporting.Enabled, Click: func(*mygo.MenuItem, *mygo.Window) { a.restartService() }},
-		&mygo.MenuItem{ID: "reporting", Label: pause, Icon: a.menuIcon(pauseGlyph), Disabled: !configured, Click: func(*mygo.MenuItem, *mygo.Window) { a.setReporting(!a.cfg.Reporting.Enabled) }},
+		&mygo.MenuItem{ID: "reconnect", Label: locales.MenuReconnect(), Icon: a.menuIcon(iconRefresh), Disabled: !configured || !cfg.Reporting.Enabled, Click: func(*mygo.MenuItem, *mygo.Window) { a.restartService() }},
+		&mygo.MenuItem{ID: "reporting", Label: pause, Icon: a.menuIcon(pauseGlyph), Disabled: !configured, Click: func(*mygo.MenuItem, *mygo.Window) { a.setReporting(!a.cfg.Peek().Reporting.Enabled) }},
 		mygo.Separator(),
-		&mygo.MenuItem{ID: "login", Label: locales.OpenAtLoginLabel(), Type: mygo.MenuItemCheckbox, Checked: a.openAtLogin, Icon: a.menuIcon(iconLogin), Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+		&mygo.MenuItem{ID: "login", Label: locales.OpenAtLoginLabel(), Type: mygo.MenuItemCheckbox, Checked: a.openAtLogin.Peek(), Icon: a.menuIcon(iconLogin), Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 			a.setOpenAtLogin(item.Checked)
-			if a.loginNeedsApproval {
+			if a.loginNeedsApproval.Peek() {
 				openLoginItems()
 			}
 		}},
@@ -410,39 +460,40 @@ func (a *app) updateOpenTrayMenu() {
 		return
 	}
 	st := a.status()
-	configured := strings.TrimSpace(a.cfg.Broker.Host) != ""
+	cfg := a.cfg.Peek()
+	configured := strings.TrimSpace(cfg.Broker.Host) != ""
 	broker := ""
 	if configured {
-		broker = a.cfg.BrokerAddress()
+		broker = cfg.BrokerAddress()
 	}
 	status := menu.ItemByID("status")
 	status.SetLabel(st.label)
 	status.SetIcon(a.statusDot(st.color))
 	status.SetSubtitle(broker)
 	menu.ItemByID("publish").SetEnabled(st.phase == service.PhaseOnline)
-	menu.ItemByID("reconnect").SetEnabled(configured && a.cfg.Reporting.Enabled)
+	menu.ItemByID("reconnect").SetEnabled(configured && cfg.Reporting.Enabled)
 	reporting := menu.ItemByID("reporting")
 	reporting.SetEnabled(configured)
-	if a.cfg.Reporting.Enabled {
+	if cfg.Reporting.Enabled {
 		reporting.SetLabel(locales.MenuPauseReporting())
 		reporting.SetIcon(a.menuIcon(iconPause))
 	} else {
 		reporting.SetLabel(locales.MenuResumeReporting())
 		reporting.SetIcon(a.menuIcon(iconPlay))
 	}
-	menu.ItemByID("login").SetChecked(a.openAtLogin)
+	menu.ItemByID("login").SetChecked(a.openAtLogin.Peek())
 }
 
 // setReporting pauses or resumes reporting from the tray, saving it.
 func (a *app) setReporting(on bool) {
 	defer a.updateTray()
-	a.cfg.Reporting.Enabled = on
-	a.draft.Reporting.Enabled = on
-	if a.cfg.Validate() != nil {
-		a.cfg.Reporting.Enabled = !on
-		a.draft.Reporting.Enabled = !on
+	next := a.cfg.Peek()
+	next.Reporting.Enabled = on
+	if next.Validate() != nil {
 		return
 	}
+	a.cfg.Set(next)
+	a.draft.reporting.Set(on)
 	a.saveConfig()
 	a.restartService()
 }
@@ -466,25 +517,25 @@ func (a *app) updateTray() {
 // symbols beside its menus' items: 16 points at 3×, in black, which macOS
 // tints as the menu's text (a template image).
 func (a *app) menuIcon(glyph *ui.SVG) *mygo.MenuIcon {
-	return a.cachedMenuIcon(glyph, true, func(c *ui.Context) {
-		ui.Icon(c, glyph).FontSize(14).TextColor(ui.RGB(0, 0, 0))
+	return a.cachedMenuIcon(glyph, true, func() {
+		ui.Icon(glyph).Style(s.FontSize(14), s.TextColor(s.RGB(0, 0, 0)))
 	})
 }
 
 // statusDot draws the status's dot, in its color, as the sidebar shows it.
-func (a *app) statusDot(color ui.Color) *mygo.MenuIcon {
-	return a.cachedMenuIcon(color, false, func(c *ui.Context) {
-		ui.Box(c).Size(8, 8).Radius(4).Background(color)
+func (a *app) statusDot(color s.Color) *mygo.MenuIcon {
+	return a.cachedMenuIcon(color, false, func() {
+		ui.Box().Style(dot(8), s.Background(color))
 	})
 }
 
-func (a *app) cachedMenuIcon(key any, template bool, draw func(c *ui.Context)) *mygo.MenuIcon {
+func (a *app) cachedMenuIcon(key any, template bool, draw func()) *mygo.MenuIcon {
 	if icon, ok := a.menuIcons[key]; ok {
 		return icon
 	}
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() { draw(c) })
+	img := ui.Render(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(fill, centered).Children(draw)
 	}, 16, 16, 3)
 	var b bytes.Buffer
 	_ = png.Encode(&b, img)
@@ -599,7 +650,7 @@ func (a *app) showWindow() {
 }
 
 func (a *app) showSettings() {
-	a.tab = tabSettings
+	a.tab.Set(tabSettings)
 	a.showWindow()
 }
 
@@ -616,10 +667,10 @@ func (a *app) toggleWindow() {
 
 // readUpdatePrefs reads the updater's preferences for the Settings page.
 func (a *app) readUpdatePrefs() {
-	a.autoUpdateChecks = updater.AutomaticChecks()
-	a.autoUpdateDownloads = updater.AutomaticDownloads()
-	a.lastUpdateCheck = updater.LastCheck()
-	a.availableUpdate = updater.AvailableVersion()
+	a.autoUpdateChecks.Set(updater.AutomaticChecks())
+	a.autoUpdateDownloads.Set(updater.AutomaticDownloads())
+	a.lastUpdateCheck.Set(updater.LastCheck())
+	a.availableUpdate.Set(updater.AvailableVersion())
 }
 
 // notify shows a notification from Home Assistant.
@@ -669,7 +720,7 @@ func (a *app) restartService() {
 }
 
 func (a *app) restartServiceWithCleanup(cleanup []string) {
-	cfg := a.cfg
+	cfg := a.cfg.Peek()
 	go a.restartServiceNow(cfg, cleanup)
 }
 
@@ -715,7 +766,7 @@ func (a *app) restartServiceNow(cfg config.Config, cleanup []string) {
 		Snapshot:      a.snapshot,
 		OnStatus:      a.setStatus,
 		OnState: func(s system.Snapshot) {
-			a.ui(func() { a.latest = s })
+			a.ui(func() { a.latest.Set(s) })
 		},
 		SetVolume: func(ctx context.Context, volume int) error {
 			return a.controller.SetVolume(ctx, volume)
@@ -810,13 +861,13 @@ func (a *app) refreshSnapshot() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		s := a.snapshot(ctx)
-		a.ui(func() { a.latest = s })
+		a.ui(func() { a.latest.Set(s) })
 	}()
 }
 
 func (a *app) setStatus(s service.Status) {
 	a.ui(func() {
-		a.mqttStatus = s
+		a.mqttStatus.Set(s)
 		a.updateTray()
 	})
 }
@@ -848,21 +899,19 @@ func (a *app) shutdown() {
 }
 
 func (a *app) saveSettings() {
-	d := a.draft
-	d.Broker.Port = int(a.editPort)
-	d.Reporting.IntervalSeconds = int(a.editInterval)
+	d := a.pendingDraft()
 	d.Normalize()
 	if err := d.Validate(); err != nil {
-		a.settingsError = err.Error()
+		a.settingsError.Set(err.Error())
 		return
 	}
 	if err := d.Save(a.cfgPath); err != nil {
-		a.settingsError = err.Error()
+		a.settingsError.Set(err.Error())
 		return
 	}
-	cleanup := cleanupTopics(a.cfg, d)
+	cleanup := cleanupTopics(a.cfg.Peek(), d)
 	a.applyConfig(d)
-	a.settingsError = ""
+	a.settingsError.Set("")
 	a.configError = ""
 	a.refreshSnapshot()
 	a.restartServiceWithCleanup(cleanup)
@@ -872,7 +921,7 @@ func (a *app) saveSettings() {
 // field is being edited, as macOS's settings apply: a draft that saving
 // refused is not tried again until it changes.
 func (a *app) autosave() {
-	if a.editing || !a.settingsDirty() {
+	if a.editing.Peek() || !a.settingsDirty() {
 		return
 	}
 	d := a.pendingDraft()
@@ -880,7 +929,7 @@ func (a *app) autosave() {
 		return
 	}
 	a.saveSettings()
-	if a.settingsError != "" {
+	if a.settingsError.Peek() != "" {
 		a.tried = &d
 	} else {
 		a.tried = nil
@@ -951,9 +1000,9 @@ func trayIcon(dimmed bool) []byte {
 	if dimmed {
 		opacity = 0.35
 	}
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Image(c, trayGlyph).Size(18, 18).Opacity(opacity)
+	img := ui.Render(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		ui.Image(trayGlyph).Style(s.Width(18), s.Height(18), s.Opacity(opacity))
 	}, 18, 18, 2)
 	var b bytes.Buffer
 	_ = png.Encode(&b, img)

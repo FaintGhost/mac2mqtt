@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"mac2mqtt/internal/service"
 	"mac2mqtt/internal/system"
 )
 
@@ -32,10 +34,10 @@ func TestSiteAssets(t *testing.T) {
 				locale := map[string]string{"en": "en", "zh": "zh-Hans"}[lang]
 				i18n.SetLocaleFunc(func() string { return locale })
 				a := siteApp()
-				a.tab = shot.tab
-				tt := ui.NewTester(func(c *ui.Context) {
-					a.view(c)
-					trafficLights(c)
+				a.tab.Set(shot.tab)
+				tt := ui.NewTester(func() {
+					a.view()
+					trafficLights()
 				}, 820, 600)
 				tt.SetScale(2)
 				tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 88})
@@ -68,31 +70,37 @@ func TestSiteAssets(t *testing.T) {
 // music playing, a camera and a microphone.
 func siteApp() *app {
 	a := connectedTestApp()
-	a.cfg.Broker.Host = "homeassistant.local"
-	a.cfg.HomeAssistant.BaseTopic = "mac2mqtt/studio"
-	a.cfg.HomeAssistant.DeviceName = "Studio"
-	a.applyConfig(a.cfg)
+	cfg := a.cfg.Peek()
+	cfg.Broker.Host = "homeassistant.local"
+	cfg.HomeAssistant.BaseTopic = "mac2mqtt/studio"
+	cfg.HomeAssistant.DeviceName = "Studio"
+	a.applyConfig(cfg)
 	when := time.Date(2026, 11, 3, 21, 42, 8, 0, time.Local)
-	a.mqttStatus.Published, a.mqttStatus.LastPublish = 1284, when
-	a.latest.LastSeen = when
-	a.latest.Session.IdleSeconds = 8
-	a.latest.Audio = &system.AudioState{Volume: 42}
-	a.latest.Output = "Studio Display Speakers"
-	a.latest.Activity = system.ActivityInfo{HasCamera: true, HasMicrophone: true}
-	a.latest.Media = &system.MediaInfo{
+	a.mqttStatus.Update(func(st service.Status) service.Status {
+		st.Published, st.LastPublish = 1284, when
+		return st
+	})
+	snap := a.latest.Peek()
+	snap.LastSeen = when
+	snap.Session.IdleSeconds = 8
+	snap.Audio = &system.AudioState{Volume: 42}
+	snap.Output = "Studio Display Speakers"
+	snap.Activity = system.ActivityInfo{HasCamera: true, HasMicrophone: true}
+	snap.Media = &system.MediaInfo{
 		State: "playing", Title: "Come Away With Me", Artist: "Norah Jones", Album: "Come Away With Me",
 		AppName: "Music", DurationSeconds: 198, PositionSeconds: 106, PlaybackRate: 1,
 		CanPrevious: true, CanNext: true,
 	}
+	a.latest.Set(snap)
 	return a
 }
 
 // trafficLights draws the window's close, minimize and zoom buttons, which
 // macOS draws over the window and a test does not.
-func trafficLights(c *ui.Context) {
+func trafficLights() {
 	for i, color := range []string{"#ff5f57", "#febc2e", "#28c840"} {
-		ui.Box(c).Absolute().Left(float32(20+i*20)).Top(20).Size(12, 12).Radius(6).
-			Background(ui.Hex(color)).Border(0.5, ui.RGBA(0, 0, 0, 0.12)).PassThrough()
+		ui.Box().Style(s.Position(s.Absolute), s.Left(float32(20+i*20)), s.Top(20), s.Width(12), s.Height(12), s.Radius(6),
+			s.Background(s.Hex(color)), s.BorderWidth(0.5), s.BorderColor(s.RGBA(0, 0, 0, 0.12))).PassThrough(true)
 	}
 }
 
@@ -131,9 +139,9 @@ func writePNG(t *testing.T, path string, img image.Image) {
 func renderOG() *image.RGBA {
 	i18n.SetLocaleFunc(func() string { return "en" })
 	a := siteApp()
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.view(c)
-		trafficLights(c)
+	tt := ui.NewTester(func() {
+		a.view()
+		trafficLights()
 	}, 820, 600)
 	tt.SetScale(2)
 	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 88})
@@ -141,21 +149,21 @@ func renderOG() *image.RGBA {
 	tt.Frame()
 	tt.Advance(time.Second)
 	window := ui.NewBitmap(windowCorners(tt.Image(), 2*windowRadius))
-	ink, muted, line, surface := ui.Hex("#0a0b0d"), ui.Hex("#5f646b"), ui.Hex("#e8e9eb"), ui.Hex("#f7f7f8")
-	return ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.RGB(255, 255, 255))
-		ui.Column(c).Absolute().Left(72).Top(0).Bottom(0).Width(470).Justify(ui.Center).Gap(22).Children(func() {
-			ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-				ui.Image(c, appIcon).Size(52, 52)
-				ui.Text(c, "Mac2MQTT").FontSize(30).FontWeight(600).LetterSpacing(-0.4).TextColor(ink)
+	ink, muted, line, surface := s.Hex("#0a0b0d"), s.Hex("#5f646b"), s.Hex("#e8e9eb"), s.Hex("#f7f7f8")
+	return ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.RGB(255, 255, 255)))
+		ui.Column().Style(s.Position(s.Absolute), s.Left(72), s.Top(0), s.Bottom(0), s.Width(470), s.Justify(s.Center), s.Gap(22)).Children(func() {
+			ui.Row().Style(s.Gap(14), s.Align(s.Center)).Children(func() {
+				ui.Image(appIcon).Style(s.Width(52), s.Height(52))
+				ui.Text("Mac2MQTT").Style(s.FontSize(30), s.FontWeight(600), s.LetterSpacing(-0.4), s.TextColor(ink))
 			})
-			ui.Text(c, "Your Mac, in Home Assistant.").FontSize(62).FontWeight(650).LineHeight(1.02).
-				LetterSpacing(-2.6).TextColor(ink).Wrap()
-			ui.Text(c, "A native menu bar app that reports your Mac to Home Assistant over MQTT, and lets Home Assistant control it.").
-				FontSize(21).LineHeight(1.45).TextColor(muted).Wrap()
+			ui.Text("Your Mac, in Home Assistant.").Style(s.FontSize(62), s.FontWeight(650), s.LineHeight(1.02), s.LetterSpacing(-2.6), s.TextColor(ink))
+			ui.Text("A native menu bar app that reports your Mac to Home Assistant over MQTT, and lets Home Assistant control it.").
+				Style(s.FontSize(21), s.LineHeight(1.45), s.TextColor(muted))
 		})
-		ui.Box(c).Absolute().Left(600).Top(70).Padding(14).Radius(18).Background(surface).Border(1, line).Children(func() {
-			ui.Image(c, window).Size(697, 510)
+		ui.Box().Style(s.Position(s.Absolute), s.Left(600), s.Top(70), s.Padding(14), s.Radius(18), s.Background(surface), s.BorderWidth(1), s.BorderColor(line)).Children(func() {
+			ui.Image(window).Style(s.Width(697), s.Height(510))
 		})
 	}, 1200, 630, 1)
 }

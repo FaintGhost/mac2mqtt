@@ -142,42 +142,53 @@ func (u *unlocker) forget() error {
 func (a *app) loadUnlock() {
 	go func() {
 		password, pin := a.unlocker.stored()
-		a.ui(func() { a.unlockHasPassword, a.unlockHasPIN = password, pin })
+		a.ui(func() {
+			a.unlockHasPassword.Set(password)
+			a.unlockHasPIN.Set(pin)
+		})
 	}()
 }
 
 // unlockReady reports whether the Keychain has what unlocking needs, as
-// Settings has it.
+// Settings has it. Read in a binding, it follows them.
 func (a *app) unlockReady() bool {
-	return a.unlockHasPassword && (a.unlockHasPIN || a.draft.HomeAssistant.UnlockWithoutPIN)
+	return a.unlockHasPassword.Get() && (a.unlockHasPIN.Get() || !a.draft.requirePIN.Get())
+}
+
+// setUnlockNote says how saving what unlocking needs went.
+func (a *app) setUnlockNote(note string, failed bool) {
+	a.unlockNote.Set(note)
+	a.unlockFailed.Set(failed)
 }
 
 // saveUnlock stores the login password and the PIN as typed, and
 // publishes the lock when they make unlocking ready.
 func (a *app) saveUnlock() {
-	password, pin := a.unlockPassword, a.unlockPIN
-	if !a.requirePIN {
+	password, pin := a.unlockPassword.Peek(), a.unlockPIN.Peek()
+	if !a.draft.requirePIN.Peek() {
 		// Hidden with the switch off: what it held stays unsaved.
 		pin = ""
 	}
 	if pin != "" && !validPIN.MatchString(pin) {
-		a.unlockNote, a.unlockFailed = locales.UnlockInvalidPIN(), true
+		a.setUnlockNote(locales.UnlockInvalidPIN(), true)
 		return
 	}
-	a.unlockSaving = true
+	a.unlockSaving.Set(true)
 	go func() {
 		err := a.unlocker.save(password, pin)
 		hasPassword, hasPIN := a.unlocker.stored()
 		a.ui(func() {
-			a.unlockSaving = false
+			a.unlockSaving.Set(false)
 			if err != nil {
-				a.unlockNote, a.unlockFailed = locales.UnlockSaveFailed(err.Error()), true
+				a.setUnlockNote(locales.UnlockSaveFailed(err.Error()), true)
 				return
 			}
-			a.unlockPassword, a.unlockPIN = "", ""
-			a.unlockNote, a.unlockFailed = locales.UnlockSaved(), false
+			a.unlockPassword.Set("")
+			a.unlockPIN.Set("")
+			a.setUnlockNote(locales.UnlockSaved(), false)
 			wasReady := a.unlockReady()
-			a.unlockHasPassword, a.unlockHasPIN = hasPassword, hasPIN
+			a.unlockHasPassword.Set(hasPassword)
+			a.unlockHasPIN.Set(hasPIN)
 			if a.unlockReady() != wasReady {
 				a.restartService()
 			}
@@ -191,13 +202,15 @@ func (a *app) forgetUnlock() {
 	go func() {
 		err := a.unlocker.forget()
 		a.ui(func() {
-			a.unlockPassword, a.unlockPIN = "", ""
-			a.unlockNote, a.unlockFailed = "", false
+			a.unlockPassword.Set("")
+			a.unlockPIN.Set("")
+			a.setUnlockNote("", false)
 			if err != nil {
-				a.unlockNote, a.unlockFailed = locales.UnlockSaveFailed(err.Error()), true
+				a.setUnlockNote(locales.UnlockSaveFailed(err.Error()), true)
 			}
 			wasReady := a.unlockReady()
-			a.unlockHasPassword, a.unlockHasPIN = false, false
+			a.unlockHasPassword.Set(false)
+			a.unlockHasPIN.Set(false)
 			if wasReady {
 				a.restartService()
 			}
@@ -226,7 +239,7 @@ func (a *app) unlockAttempted(err error) {
 		}).Show()
 	}
 	a.ui(func() {
-		a.unlockLastAt, a.unlockLastResult, a.unlockLastFailed = time.Now(), result, err != nil
+		a.unlockLast.Set(unlockAttempt{at: time.Now(), result: result, failed: err != nil})
 	})
 }
 
