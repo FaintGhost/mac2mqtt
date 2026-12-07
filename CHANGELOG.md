@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Upgrade MyGo to [v1.0.0-beta.3](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.3)
+- Upgrade MyGo to [v1.0.0-beta.4](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.4)
   and move the window to its signal model: the view is built once, and a
   report, a status or a setting that changes redraws only what shows it,
   rather than the whole window. The settings save from what the fields hold
