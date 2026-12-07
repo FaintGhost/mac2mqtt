@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Upgrade MyGo to [v1.0.0-beta.4](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.4)
   and move the window to its signal model: the view is built once, and a
